@@ -1,0 +1,205 @@
+"""Assistant API (F6): threads, messages, runs, SSE events."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ktoxz.db import get_db
+from ktoxz.models import AssistantMessage, AssistantThread, Run, ToolRun, User, utcnow
+from ktoxz.serializers import message_dto, run_dto, thread_dto, tool_run_dto
+from ktoxz.services.auth_service import ApiError, require_csrf
+from ktoxz.services.run_service import (
+    create_user_message_run,
+    get_executor,
+    sse_stream,
+)
+
+router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
+
+
+async def _owned_thread(
+    thread_id: str, user: User, db: AsyncSession
+) -> AssistantThread:
+    r = await db.execute(
+        select(AssistantThread).where(
+            AssistantThread.id == thread_id, AssistantThread.user_id == user.id
+        )
+    )
+    thread = r.scalar_one_or_none()
+    if thread is None:
+        raise ApiError("NOT_FOUND", "Không tìm thấy hội thoại", 404)
+    return thread
+
+
+async def _owned_run(run_id: str, user: User, db: AsyncSession) -> Run:
+    r = await db.execute(
+        select(Run)
+        .join(AssistantThread, AssistantThread.id == Run.thread_id)
+        .where(Run.id == run_id, AssistantThread.user_id == user.id)
+    )
+    run = r.scalar_one_or_none()
+    if run is None:
+        raise ApiError("NOT_FOUND", "Không tìm thấy run", 404)
+    return run
+
+
+class CreateThreadBody(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+
+
+class SendMessageBody(BaseModel):
+    content: str = Field(min_length=1, max_length=32_000)
+
+
+@router.get("/threads")
+async def list_threads(
+    user: User = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+):
+    r = await db.execute(
+        select(AssistantThread)
+        .where(AssistantThread.user_id == user.id)
+        .order_by(AssistantThread.updated_at.desc())
+        .limit(100)
+    )
+    return {"threads": [thread_dto(t) for t in r.scalars().all()]}
+
+
+@router.post("/threads", status_code=201)
+async def create_thread(
+    body: CreateThreadBody,
+    user: User = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+):
+    thread = AssistantThread(
+        user_id=user.id,
+        title=(body.title or "").strip() or "Hội thoại mới",
+    )
+    db.add(thread)
+    await db.commit()
+    return {"thread": thread_dto(thread)}
+
+
+@router.get("/threads/{thread_id}")
+async def get_thread_detail(
+    thread_id: str,
+    user: User = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+):
+    thread = await _owned_thread(thread_id, user, db)
+    r = await db.execute(
+        select(AssistantMessage)
+        .where(AssistantMessage.thread_id == thread.id)
+        .order_by(AssistantMessage.sequence)
+    )
+    messages = [message_dto(m) for m in r.scalars().all()]
+    active_run = None
+    if thread.active_run_id:
+        r = await db.execute(select(Run).where(Run.id == thread.active_run_id))
+        run = r.scalar_one_or_none()
+        active_run = run_dto(run) if run else None
+    return {"thread": thread_dto(thread), "messages": messages, "activeRun": active_run}
+
+
+@router.delete("/threads/{thread_id}")
+async def delete_thread(
+    thread_id: str,
+    user: User = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+):
+    thread = await _owned_thread(thread_id, user, db)
+    await db.delete(thread)
+    await db.commit()
+    return {"deleted": True}
+
+
+@router.post("/threads/{thread_id}/messages", status_code=202)
+async def send_message(
+    thread_id: str,
+    body: SendMessageBody,
+    user: User = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+):
+    thread = await _owned_thread(thread_id, user, db)
+    message, run = await create_user_message_run(
+        db,
+        thread=thread,
+        user_id=user.id,
+        is_admin=user.role == "ADMIN",
+        content=body.content,
+    )
+    await db.commit()
+    get_executor().launch(run.id)
+    return {"message": message_dto(message), "run": run_dto(run)}
+
+
+@router.get("/runs/{run_id}")
+async def get_run_detail(
+    run_id: str,
+    user: User = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+):
+    run = await _owned_run(run_id, user, db)
+    r = await db.execute(
+        select(ToolRun).where(ToolRun.run_id == run.id).order_by(ToolRun.started_at)
+    )
+    tools = [tool_run_dto(t) for t in r.scalars().all()]
+    r = await db.execute(
+        select(AssistantMessage)
+        .where(AssistantMessage.run_id == run.id, AssistantMessage.role == "assistant")
+        .order_by(AssistantMessage.sequence.desc())
+        .limit(1)
+    )
+    am = r.scalar_one_or_none()
+    return {
+        "run": run_dto(run),
+        "toolActivity": tools,
+        "assistantMessage": message_dto(am) if am else None,
+    }
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(
+    run_id: str,
+    user: User = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+):
+    run = await _owned_run(run_id, user, db)
+    if run.status in ("completed", "failed", "cancelled"):
+        return {"run": run_dto(run)}
+    await get_executor().request_cancel(run.id)
+    await db.commit()
+    r = await db.execute(select(Run).where(Run.id == run.id))
+    return {"run": run_dto(r.scalar_one())}
+
+
+@router.get("/runs/{run_id}/events")
+async def run_events(
+    run_id: str,
+    request: Request,
+    after: int | None = None,
+    user: User = Depends(require_csrf),
+    db: AsyncSession = Depends(get_db),
+):
+    """SSE từ event store; hỗ trợ Last-Event-ID / ?after."""
+    await _owned_run(run_id, user, db)  # phân quyền
+    last_event_id = request.headers.get("last-event-id")
+    cursor = after if after is not None else (int(last_event_id) if last_event_id else 0)
+
+    async def gen():
+        async for chunk in sse_stream(run_id, cursor):
+            yield chunk
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

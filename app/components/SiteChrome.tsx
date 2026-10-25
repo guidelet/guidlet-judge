@@ -34,7 +34,7 @@ export function SiteHeader() {
         <span><strong>KtoxzJudge</strong><small>ship code, see truth.</small></span>
       </a>
       <nav className="site-nav" aria-label="Điều hướng chính">
-        <a href="/#problems">Bài tập</a><a href="/queue">Hàng chờ</a><a href="/submissions">Lịch sử</a>{user?.role === "ADMIN" ? <a href="/admin/problems">Quản lý đề</a> : null}
+        <a href="/#problems">Bài tập</a><a href="/chat">AI Testcase</a><a href="/queue">Hàng chờ</a><a href="/submissions">Lịch sử</a>{user?.role === "ADMIN" ? <a href="/admin/problems">Quản lý đề</a> : null}
       </nav>
       <div className="account-nav">
         {!ready ? <span className="muted">…</span> : user ? <><a href="/account" className={user.mustChangePassword ? "password-required" : ""}>{user.username} · {user.role}</a><button type="button" onClick={logout}>Đăng xuất</button></> : <a className="primary-action" href="/login">Đăng nhập</a>}
@@ -44,5 +44,5 @@ export function SiteHeader() {
 }
 
 export function SiteFooter() {
-  return <footer className="site-footer"><strong>KtoxzJudge</strong><span>Python 3 · C++20 · stdin/stdout</span><span>LLM service: placeholder</span></footer>;
+  return <footer className="site-footer"><strong>KtoxzJudge</strong><span>Python 3 · C++20 · stdin/stdout</span><span>AI Testcase Harness</span></footer>;
 }

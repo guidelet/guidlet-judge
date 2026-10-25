@@ -30,6 +30,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -44,3 +45,6 @@ yarn-error.log*
 
 # Machine-local Final_TestcaseGenerator installation
 /config/testgen.local.json
+/build/
+/.openai/
+*.log

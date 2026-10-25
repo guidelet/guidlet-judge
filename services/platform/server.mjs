@@ -1,4 +1,5 @@
 import http from "node:http";
+import { judgeService } from '../judge/testgen.mjs';
 import { unzipSync } from "fflate";
 import { getDb, mapProblem, newId, nowIso } from "../shared/db.mjs";
 import { maxSourceBytes, platformPort } from "../shared/config.mjs";
@@ -168,6 +169,13 @@ async function route(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   const pathname = decodeURIComponent(url.pathname);
 
+  if (req.method === "GET" && pathname === "/api/v1/languages") {
+    try {
+      return sendJson(res, 200, { languages: await judgeService.languages() });
+    } catch {
+      throw new HttpError(503, 'JUDGE_UNAVAILABLE', 'Không tải được ngôn ngữ từ TestcaseGenerator');
+    }
+  }
   if (req.method === "GET" && pathname === "/healthz") {
     return sendJson(res, 200, { service: "platform", status: "ok" });
   }
@@ -295,7 +303,7 @@ async function route(req, res) {
       positiveInt(body.timeLimitMs, 1000, 50, 30_000, "timeLimitMs"),
       positiveInt(body.memoryLimitMb, 256, 16, 2048, "memoryLimitMb"),
       body.checkerType === "exact" ? "exact" : "token",
-      JSON.stringify(body.allowedLanguages || ["python3", "cpp20"]),
+      JSON.stringify(body.allowedLanguages || []),
       now,
       now,
     );
@@ -458,7 +466,7 @@ async function route(req, res) {
     const problem = getProblemById(problemId);
     if (!problem) throw new HttpError(404, "NOT_FOUND", "Không tìm thấy bài toán");
     const allowed = JSON.parse(problem.allowed_languages);
-    if (!allowed.includes(language)) {
+    if (allowed.length && !allowed.includes(language)) {
       throw new HttpError(400, "LANGUAGE_NOT_ALLOWED", "Ngôn ngữ không được phép cho bài này");
     }
     const testCount = db.prepare("SELECT COUNT(*) AS count FROM testcases WHERE problem_id = ?").get(problem.id).count;

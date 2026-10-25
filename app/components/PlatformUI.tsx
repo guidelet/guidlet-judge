@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { FormEvent, useEffect, useState } from "react";
+import { useJudgeLanguages } from '@/shared/api/languages';
 
 const API = process.env.NEXT_PUBLIC_PLATFORM_API_URL || (typeof window === "undefined" ? "http://localhost:8080" : `${window.location.protocol}//${window.location.hostname}:8080`);
 const terminalStatuses = new Set(["AC", "WA", "CE", "RE", "TLE", "MLE", "OLE", "IE", "CANCELLED"]);
@@ -210,12 +211,19 @@ export function HomeDashboard() {
 export function ProblemWorkspace({ problemId }: { problemId: string }) {
   const { user, loading: authLoading } = useCurrentUser();
   const [problem, setProblem] = useState<Problem | null>(null);
-  const [language, setLanguage] = useState<"python3" | "cpp20">("python3");
+  const [language, setLanguage] = useState("python3");
+  const { languages, error: languageError } = useJudgeLanguages();
   const [source, setSource] = useState(sourceTemplates.python3);
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [judgeOpen, setJudgeOpen] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const available = languages.filter(row => !problem?.allowedLanguages.length || problem.allowedLanguages.includes(row.id));
+    if (available.length && !available.some(row => row.id === language)) setLanguage(available[0].id);
+  }, [languages, problem, language]);
 
   useEffect(() => {
     apiRequest<{ problem: Problem }>(`/api/v1/problems/${problemId}`)
@@ -238,10 +246,11 @@ export function ProblemWorkspace({ problemId }: { problemId: string }) {
     return () => window.clearInterval(timer);
   }, [submission]);
 
-  function changeLanguage(next: "python3" | "cpp20") {
+  function changeLanguage(next: string) {
     setLanguage(next);
-    setSource(sourceTemplates[next]);
+    setSource(sourceTemplates[next as keyof typeof sourceTemplates] || '');
     setSubmission(null);
+    setJudgeOpen(false);
   }
 
   async function submitCode() {
@@ -251,6 +260,7 @@ export function ProblemWorkspace({ problemId }: { problemId: string }) {
     }
     setSubmitting(true);
     setSubmission(null);
+    setJudgeOpen(true);
     setError("");
     try {
       const data = await apiRequest<{ submission: Submission }>("/api/v1/submissions", {
@@ -295,43 +305,210 @@ export function ProblemWorkspace({ problemId }: { problemId: string }) {
         <div className="workspace-head">
           <p className="eyebrow"><span>CODE</span> Solution</p>
           <div className="language-tabs">
-            <button className={language === "python3" ? "active" : ""} onClick={() => changeLanguage("python3")}>Python 3</button>
-            <button className={language === "cpp20" ? "active" : ""} onClick={() => changeLanguage("cpp20")}>C++20</button>
+            <select aria-label="Ngôn ngữ máy chấm" value={language} onChange={event => changeLanguage(event.target.value)} disabled={!languages.length}>
+              {languages.filter(row => !problem.allowedLanguages.length || problem.allowedLanguages.includes(row.id)).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+            </select>
+            {languageError ? <span role="alert">{languageError}</span> : null}
           </div>
         </div>
         <div className="editor-wrap">
-          <div className="editor-bar"><span>main.{language === "python3" ? "py" : "cpp"}</span><span>UTF-8 · stdin/stdout</span></div>
+          <div className="editor-bar"><span>main{languages.find(row => row.id === language)?.extension}</span><span>ONLINE_JUDGE · stdin/stdout</span></div>
           <textarea aria-label="Mã nguồn" spellCheck={false} value={source} onChange={(event) => setSource(event.target.value)} />
         </div>
         <div className="submit-row">
           <p>{user ? `Nộp với tài khoản ${user.username}.` : "Đăng nhập để nộp bài và lưu lịch sử."}</p>
           {user ? <button className="submit-button" disabled={submitting || authLoading} onClick={submitCode}>{submitting ? "Đang chấm…" : "Nộp & chấm"}<span>→</span></button> : <a className="primary-action" href={`/login?returnTo=${encodeURIComponent(`/problems/${problemId}`)}`}>Đăng nhập</a>}
         </div>
-        <ResultPanel submission={submission} />
+        <ResultPanel submission={submission} onOpen={() => setJudgeOpen(true)} />
       </section>
+      <JudgeLiveBox
+        open={judgeOpen}
+        submission={submission}
+        problem={problem}
+        onClose={() => setJudgeOpen(false)}
+      />
     </main>
   );
 }
 
-function ResultPanel({ submission }: { submission: Submission | null }) {
+function ResultPanel({ submission, onOpen }: { submission: Submission | null; onOpen: () => void }) {
   return (
     <section className="result-panel" aria-live="polite">
       <div className="result-head">
         <p className="eyebrow"><span>RESULT</span> Verdict</p>
-        {submission ? <div className="score-verdict"><strong>{submission.score} / {submission.maxScore}</strong><span className={verdictClass(submission.verdict || submission.status)}>{submission.verdict || submission.status}</span></div> : <span className="muted">Chưa có lượt chấm</span>}
+        {submission ? <div className="score-verdict"><strong>{submission.score} / {submission.maxScore}</strong><span className={verdictClass(submission.verdict || submission.status)}>{submission.verdict || submission.status}</span><button className="result-open-button" type="button" onClick={onOpen}>Mở bảng chấm</button></div> : <span className="muted">Chưa có lượt chấm</span>}
       </div>
       {submission?.compileOutput ? <pre className="compile-output">{submission.compileOutput}</pre> : null}
-      {submission?.tests.length ? (
-        <div className="test-grid">
-          {submission.tests.map((test) => (
-            <article className="test-card" key={test.ordinal}>
-              <div><span>Test {String(test.ordinal).padStart(2, "0")}</span><strong className={verdictClass(test.verdict)}>{test.verdict}</strong></div>
-              <p>{test.elapsedMs} ms · +{test.pointsAwarded} điểm</p>
-            </article>
-          ))}
-        </div>
-      ) : <div className="empty-result"><span>⌁</span><p>{submission ? "Worker đang xử lý…" : "Kết quả từng testcase sẽ xuất hiện ở đây."}</p></div>}
+      {!submission ? <div className="empty-result"><span>⌁</span><p>Kết quả từng testcase sẽ xuất hiện ở bảng chấm trực tiếp.</p></div> : null}
     </section>
+  );
+}
+
+const statusCopy: Record<string, string> = {
+  QUEUED: "Đang xếp hàng",
+  COMPILING: "Đang biên dịch",
+  RUNNING: "Đang chạy test",
+  AC: "Accepted",
+  WA: "Wrong Answer",
+  CE: "Compile Error",
+  RE: "Runtime Error",
+  TLE: "Time Limit",
+  MLE: "Memory Limit",
+  OLE: "Output Limit",
+  IE: "Judge Error",
+  CANCELLED: "Đã hủy",
+};
+
+function JudgeLiveBox({
+  open,
+  submission,
+  problem,
+  onClose,
+}: {
+  open: boolean;
+  submission: Submission | null;
+  problem: Problem;
+  onClose: () => void;
+}) {
+  const [revealedCount, setRevealedCount] = useState(0);
+  const terminal = Boolean(submission && terminalStatuses.has(submission.status));
+
+  useEffect(() => {
+    if (!open) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!submission) {
+      setRevealedCount(0);
+      return;
+    }
+    if (!terminal) {
+      setRevealedCount(submission.tests.length);
+      return;
+    }
+    if (revealedCount >= submission.tests.length) return;
+    const revealDelay = Math.max(35, Math.min(140, Math.round(3000 / Math.max(submission.tests.length, 1))));
+    const timer = window.setTimeout(
+      () => setRevealedCount((count) => Math.min(count + 1, submission.tests.length)),
+      revealDelay,
+    );
+    return () => window.clearTimeout(timer);
+  }, [submission, terminal, revealedCount]);
+
+  if (!open) return null;
+
+  const visibleResults = submission?.tests.slice(0, revealedCount) || [];
+  const resultByOrdinal = new Map(visibleResults.map((test) => [test.ordinal, test]));
+  const sampleOrdinals = new Set((problem.samples || []).map((sample) => sample.ordinal));
+  const total = Math.max(problem.testCount, submission?.tests.length || 0, 1);
+  const finished = visibleResults.length;
+  const revealFinished = terminal && submission ? revealedCount >= submission.tests.length : false;
+  const displayedStatus = !submission
+    ? "QUEUED"
+    : terminal && !revealFinished
+      ? "RUNNING"
+      : submission.verdict || submission.status;
+  const progress = !submission
+    ? 4
+    : submission.status === "QUEUED"
+      ? 9
+      : submission.status === "COMPILING"
+        ? 22
+        : revealFinished
+          ? 100
+          : Math.max(30, Math.round(24 + (finished / total) * 72));
+  const judgingTests = submission?.status === "RUNNING" || (terminal && !revealFinished);
+
+  function stageClass(stage: "queue" | "compile" | "tests") {
+    if (!submission) return stage === "queue" ? "is-active" : "";
+    if (stage === "queue") return submission.status === "QUEUED" ? "is-active" : "is-done";
+    if (stage === "compile") {
+      if (submission.status === "QUEUED") return "";
+      if (submission.status === "COMPILING") return "is-active";
+      return submission.status === "CE" ? "is-failed" : "is-done";
+    }
+    if (["QUEUED", "COMPILING"].includes(submission.status)) return "";
+    if (judgingTests) return "is-active";
+    return submission.verdict === "AC" ? "is-done" : "is-failed";
+  }
+
+  return (
+    <div className="judge-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="judge-live-box" role="dialog" aria-modal="true" aria-labelledby="judge-live-title">
+        <header className="judge-live-head">
+          <div>
+            <p className="judge-live-kicker"><i aria-hidden="true" /> Live judge · {problem.id}</p>
+            <h2 id="judge-live-title">{statusCopy[displayedStatus] || displayedStatus}</h2>
+            <p>{problem.title}</p>
+          </div>
+          <div className="judge-live-summary">
+            <span className={verdictClass(displayedStatus)}>{displayedStatus}</span>
+            <button type="button" onClick={onClose} aria-label="Đóng bảng chấm">×</button>
+          </div>
+        </header>
+
+        <div className="judge-stages" aria-label="Tiến trình chấm">
+          <div className={stageClass("queue")}><span>01</span><strong>Hàng đợi</strong></div>
+          <div className={stageClass("compile")}><span>02</span><strong>Biên dịch</strong></div>
+          <div className={stageClass("tests")}><span>03</span><strong>Testcases</strong></div>
+        </div>
+
+        <div className="judge-progress-row">
+          <div>
+            <strong>{finished} / {total}</strong>
+            <span>test đã có verdict</span>
+          </div>
+          <b>{progress}%</b>
+        </div>
+        <div className="judge-progress-track" aria-label={`${progress}% hoàn tất`}>
+          <span style={{ width: `${progress}%` }} />
+        </div>
+
+        {submission?.compileOutput ? (
+          <details className="judge-compile-error" open>
+            <summary>Chi tiết lỗi biên dịch</summary>
+            <pre>{submission.compileOutput}</pre>
+          </details>
+        ) : null}
+
+        <div className="judge-test-list" aria-live="polite" aria-label="Verdict theo testcase">
+          {Array.from({ length: total }, (_, index) => {
+            const ordinal = index + 1;
+            const result = resultByOrdinal.get(ordinal);
+            const isCurrent = judgingTests && !result && ordinal === finished + 1;
+            const kind = sampleOrdinals.has(ordinal) ? "Sample" : "Test ẩn";
+            return (
+              <article
+                className={`judge-test ${result ? (result.verdict === "AC" ? "is-ok" : "is-bad") : isCurrent ? "is-running" : "is-waiting"}`}
+                key={ordinal}
+              >
+                <div className="judge-test-index">{String(ordinal).padStart(2, "0")}</div>
+                <div className="judge-test-copy">
+                  <strong>{kind} #{String(ordinal).padStart(2, "0")}</strong>
+                  <span>{result ? `${result.elapsedMs} ms · +${result.pointsAwarded} điểm` : isCurrent ? "Đang chờ verdict…" : "Chờ chấm"}</span>
+                </div>
+                <b>{result?.verdict || (isCurrent ? "RUN" : "WAIT")}</b>
+              </article>
+            );
+          })}
+        </div>
+
+        <footer className="judge-live-footer">
+          <p>{revealFinished && submission ? `Điểm: ${submission.score} / ${submission.maxScore}` : "Không hiển thị input hoặc expected output của test ẩn."}</p>
+          <button type="button" onClick={onClose}>{revealFinished ? "Xong" : "Ẩn cửa sổ"}</button>
+        </footer>
+      </section>
+    </div>
   );
 }
 

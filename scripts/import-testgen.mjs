@@ -74,7 +74,7 @@ export function importSuites(db, suites) {
         throw new Error(`Problem ${suite.id} already exists with a different suite; refusing to overwrite submissions/test history`);
       }
       const id = newId('prb'), now = nowIso();
-      db.prepare(`INSERT INTO problems (id,slug,title,statement,time_limit_ms,memory_limit_mb,checker_type,allowed_languages,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'["python3","cpp20"]','published',?,?)`).run(id,suite.id,suite.title,suite.statement,suite.timeLimitMs,suite.memoryLimitMb,suite.checker,now,now);
+      db.prepare(`INSERT INTO problems (id,slug,title,statement,time_limit_ms,memory_limit_mb,checker_type,allowed_languages,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'[]','published',?,?)`).run(id,suite.id,suite.title,suite.statement,suite.timeLimitMs,suite.memoryLimitMb,suite.checker,now,now);
       const insert = db.prepare('INSERT INTO testcases (id,problem_id,ordinal,input_text,expected_output,hidden,points,created_at) VALUES (?,?,?,?,?,1,1,?)');
       suite.report.cases.forEach((c,i) => insert.run(newId('tst'),id,i+1,c.input,c.expected,now));
       db.prepare('INSERT INTO testgen_imports VALUES (?,?,?,?,?,?)').run(id,suite.id,suite.file,suite.lock.sha256,JSON.stringify(suite.report.oracle_metrics),now);
@@ -87,7 +87,7 @@ export function importSuites(db, suites) {
 
 async function main() {
   const {values} = parseArgs({options: {source: {type:'string'}, 'dry-run': {type:'boolean',default:false}}});
-  const source = values.source || process.env.TESTGEN_ROOT;
+  const source = values.source;
   if (!source) throw new Error('Usage: npm run import:testgen -- --source <Final_TestcaseGenerator> [--dry-run]');
   const root = path.resolve(source);
   const {suites, excluded} = selectSuites(root);
@@ -100,8 +100,6 @@ async function main() {
       summary.backup = backup;
       summary.result = importSuites(db,suites);
     } finally { db.close(); }
-    fs.mkdirSync(path.join(projectRoot,'config'),{recursive:true});
-    fs.writeFileSync(path.join(projectRoot,'config/testgen.local.json'),JSON.stringify({root},null,2)+'\n');
     fs.mkdirSync(path.join(projectRoot,'outputs'),{recursive:true});
     fs.writeFileSync(path.join(projectRoot,'outputs/testgen-import.json'),JSON.stringify(summary,null,2)+'\n');
   }

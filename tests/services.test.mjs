@@ -3,16 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { checkOutput } from "../services/judge/checker.mjs";
 import { processNextJob } from "../services/judge/worker.mjs";
 import { newId, nowIso, openDb } from "../services/shared/db.mjs";
 
-test("token and exact checkers follow their policies", () => {
-  assert.equal(checkOutput("1   2\n", "1 2\n", "token"), true);
-  assert.equal(checkOutput("1   2\n", "1 2\n", "exact"), false);
-  assert.equal(checkOutput("answer\r\n", "answer\n", "exact"), true);
-  assert.equal(checkOutput("3", "4", "token"), false);
-});
 
 test("judge worker persists per-test results from the Docker adapter", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ktoxzjudge-test-"));

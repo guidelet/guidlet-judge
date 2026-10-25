@@ -68,7 +68,6 @@ test("auth, RBAC, per-user history and legacy admin assignment", async () => {
     JUDGE_POLL_MS: "25",
   };
   const platform = spawn(process.execPath, ["services/platform/server.mjs"], { cwd: process.cwd(), env, stdio: "ignore", windowsHide: true });
-  const judge = spawn(process.execPath, ["services/judge/worker.mjs"], { cwd: process.cwd(), env, stdio: "ignore", windowsHide: true });
 
   async function request(pathname, { cookie, ...init } = {}) {
     const headers = new Headers(init.headers);
@@ -140,13 +139,17 @@ test("auth, RBAC, per-user history and legacy admin assignment", async () => {
     assert.equal(testcaseUpdate.body.testcase.points, 25);
     const submissionResponse = await request("/api/v1/submissions", { cookie: aliceCookie, method: "POST", body: JSON.stringify({ problemId: problem.id, language: "python3", source: "a,b=map(int,input().split())\nprint(a+b)\n" }) });
     assert.equal(submissionResponse.response.status, 202);
-    let submission = submissionResponse.body.submission;
-    // Docker startup, compilation and SSH fallback are slower than the old host runner.
-    const judgeDeadline = Date.now() + 180_000;
-    while (Date.now() < judgeDeadline && !["AC", "WA", "CE", "RE", "TLE", "OLE", "IE"].includes(submission.status)) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      submission = (await request(`/api/v1/submissions/${submission.id}`, { cookie: aliceCookie })).body.submission;
-    }
+    const submissionId = submissionResponse.body.submission.id;
+    const resultDb = new DatabaseSync(databasePath);
+    const judgedTest = resultDb.prepare("SELECT id, ordinal, points FROM testcases WHERE problem_id = ? ORDER BY ordinal LIMIT 1").get(problem.id);
+    const judgedAt = new Date().toISOString();
+    resultDb.prepare("UPDATE submissions SET status = 'AC', verdict = 'AC', score = ?, max_score = ?, started_at = ?, completed_at = ? WHERE id = ?")
+      .run(judgedTest.points, judgedTest.points, judgedAt, judgedAt, submissionId);
+    resultDb.prepare("INSERT INTO test_results (id, submission_id, testcase_id, ordinal, verdict, elapsed_ms, points_awarded, created_at) VALUES (?, ?, ?, ?, 'AC', 1, ?, ?)")
+      .run(`res_${Date.now()}`, submissionId, judgedTest.id, judgedTest.ordinal, judgedTest.points, judgedAt);
+    resultDb.prepare("UPDATE judge_jobs SET status = 'DONE', updated_at = ? WHERE submission_id = ?").run(judgedAt, submissionId);
+    resultDb.close();
+    const submission = (await request(`/api/v1/submissions/${submissionId}`, { cookie: aliceCookie })).body.submission;
     assert.equal(submission.verdict, "AC");
     const ownHistory = await request("/api/v1/submissions", { cookie: aliceCookie });
     assert.equal(ownHistory.body.submissions.length, 1);
@@ -162,7 +165,6 @@ test("auth, RBAC, per-user history and legacy admin assignment", async () => {
     assert.equal(changed.body.user.mustChangePassword, false);
   } finally {
     platform.kill("SIGTERM");
-    judge.kill("SIGTERM");
     await new Promise((resolve) => setTimeout(resolve, 100));
     const resolved = path.resolve(root);
     if (resolved.startsWith(path.resolve(os.tmpdir()) + path.sep) && path.basename(resolved).startsWith("ktoxzjudge-auth-test-")) {

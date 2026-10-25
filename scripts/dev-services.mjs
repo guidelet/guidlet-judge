@@ -13,6 +13,7 @@ const children = services.map(([name, entry]) => {
   });
   child.stdout.on("data", (chunk) => process.stdout.write(`[${name}] ${chunk}`));
   child.stderr.on("data", (chunk) => process.stderr.write(`[${name}] ${chunk}`));
+  child.on('error', error => { console.error(`[${name}] ${error.message}`); shutdown(); process.exitCode = 1; });
   return child;
 });
 
@@ -21,4 +22,3 @@ function shutdown() {
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
-

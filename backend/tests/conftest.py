@@ -1,0 +1,110 @@
+"""Cấu hình test: DB Postgres riêng (ktoxzjudge_test trên :5433).
+
+Yêu cầu: docker compose -f infra/docker-compose.yml up -d
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault(
+    "KTOXZ_DATABASE_URL",
+    "postgresql+asyncpg://ktoxzjudge:ktoxzjudge@localhost:5433/ktoxzjudge_test",
+)
+os.environ.setdefault("KTOXZ_ADMIN_USERNAME", "admin")
+os.environ.setdefault("KTOXZ_ADMIN_PASSWORD", "admin123!")
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+
+from ktoxz.db import dispose_engine, get_engine
+from ktoxz.models import Base
+
+
+@pytest.fixture(scope="session")
+def event_loop_policy():
+    import asyncio
+
+    return asyncio.get_event_loop_policy()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def clean_db():
+    """Schema sạch cho mỗi test — dữ liệu test không bao giờ đụng DB dev.
+
+    Dispose engine sau mỗi test: pool asyncpg neo vào event loop của test,
+    pytest-asyncio tạo loop mới cho test kế tiếp → tái tạo engine.
+    """
+    from ktoxz.services import auth_service
+
+    auth_service._login_attempts.clear()  # mọi test dùng chung IP testclient
+    async with get_engine().begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+    yield
+    async with get_engine().begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    await dispose_engine()
+
+
+@pytest_asyncio.fixture
+async def app():
+    from ktoxz.main import create_app
+    from ktoxz.seed import run_seed
+
+    await run_seed()
+    return create_app()
+
+
+@pytest_asyncio.fixture
+async def client(app):
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+async def login(client: AsyncClient, username: str, password: str):
+    response = await client.post(
+        "/api/v1/auth/login", json={"username": username, "password": password}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["user"]
+
+
+def csrf_from(client: AsyncClient) -> str:
+    return client.cookies.get("ktoxz_csrf", "")
+
+
+def csrf_headers(client: AsyncClient) -> dict[str, str]:
+    return {"x-csrf-token": csrf_from(client)}
+
+
+@pytest_asyncio.fixture
+async def admin_client(client: AsyncClient) -> AsyncClient:
+    await login(client, "admin", "admin123!")
+    return client
+
+
+async def create_user(admin: AsyncClient, username: str, password: str = "password123") -> str:
+    response = await admin.post(
+        "/api/v1/users",
+        json={"username": username, "password": password, "role": "USER"},
+        headers=csrf_headers(admin),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["user"]["id"]
+
+
+@pytest_asyncio.fixture
+async def user_client(admin_client: AsyncClient) -> AsyncClient:
+    """Client thứ hai đăng nhập với tài khoản USER thường."""
+    from httpx import ASGITransport, AsyncClient
+
+    from ktoxz.main import create_app
+
+    await create_user(admin_client, "sv001", "sinhvien123")
+    transport = ASGITransport(app=create_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        await login(c, "sv001", "sinhvien123")
+        yield c

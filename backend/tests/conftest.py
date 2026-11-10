@@ -18,7 +18,9 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from ktoxz.db import dispose_engine, get_engine
+from ktoxz.adapters.database import Database
+from ktoxz.config import get_settings
+from ktoxz.container import build_app_container
 from ktoxz.models import Base
 
 
@@ -33,19 +35,17 @@ def event_loop_policy():
 async def clean_db():
     """Schema sạch cho mỗi test — dữ liệu test không bao giờ đụng DB dev.
 
-    Dispose engine sau mỗi test: pool asyncpg neo vào event loop của test,
-    pytest-asyncio tạo loop mới cho test kế tiếp → tái tạo engine.
+    Mỗi test dùng engine riêng: pool asyncpg neo vào event loop của test,
+    pytest-asyncio tạo loop mới cho test kế tiếp.
     """
-    from ktoxz.services import auth_service
-
-    auth_service._login_attempts.clear()  # mọi test dùng chung IP testclient
-    async with get_engine().begin() as conn:
+    database = Database(get_settings().database_url)
+    async with database.engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     yield
-    async with get_engine().begin() as conn:
+    async with database.engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
-    await dispose_engine()
+    await database.dispose()
 
 
 @pytest_asyncio.fixture
@@ -53,8 +53,16 @@ async def app():
     from ktoxz.main import create_app
     from ktoxz.seed import run_seed
 
-    await run_seed()
-    return create_app()
+    container = build_app_container(get_settings())
+    await run_seed(container.database, container.settings)
+    yield create_app(container)
+    await container.aclose()
+
+
+@pytest_asyncio.fixture
+async def database(app):
+    """DB của app đang test, để kiểm trực tiếp bảng."""
+    return app.state.container.database
 
 
 @pytest_asyncio.fixture
@@ -102,7 +110,9 @@ async def user_client(admin_client: AsyncClient) -> AsyncClient:
     from ktoxz.main import create_app
 
     await create_user(admin_client, "sv001", "sinhvien123")
-    transport = ASGITransport(app=create_app())
+    second = create_app()
+    transport = ASGITransport(app=second)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         await login(c, "sv001", "sinhvien123")
         yield c
+    await second.state.container.aclose()

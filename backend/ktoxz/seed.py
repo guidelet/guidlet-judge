@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from ktoxz.config import get_settings
-from ktoxz.db import session_scope
+from ktoxz.adapters.database import Database
+from ktoxz.config import Settings
 from ktoxz.logging_setup import get_logger
 from ktoxz.models import Problem, Testcase, User, new_id
 from ktoxz.security import hash_password
@@ -19,9 +19,10 @@ SAMPLE_STATEMENT = (
 )
 
 
-async def run_seed() -> None:
-    s = get_settings()
-    async with session_scope() as db:
+async def run_seed(database: Database, settings: Settings) -> None:
+    """Tạo admin và bài mẫu "tong-hai-so" nếu chưa có (chạy lại an toàn)."""
+    s = settings
+    async with database.session_scope() as db:
         r = await db.execute(select(User).where(User.username == s.admin_username))
         if r.scalar_one_or_none() is None:
             admin = User(

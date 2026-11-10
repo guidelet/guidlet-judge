@@ -7,8 +7,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ktoxz.config import get_settings
-from ktoxz.db import get_db
+from ktoxz.container import AppContainer
+from ktoxz.deps import get_container, get_db
+from ktoxz.errors import ApiError
 from ktoxz.logging_setup import get_logger
 from ktoxz.models import (
     JudgeJob,
@@ -22,7 +23,7 @@ from ktoxz.models import (
 )
 from ktoxz.routers.problems import get_problem
 from ktoxz.serializers import submission_dto
-from ktoxz.services.auth_service import ApiError, require_admin, require_user
+from ktoxz.services.auth_service import require_admin, require_user
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/submissions", tags=["submissions"])
@@ -71,8 +72,9 @@ async def create_submission(
     body: SubmitBody,
     user: User = Depends(require_user),
     db: AsyncSession = Depends(get_db),
+    container: AppContainer = Depends(get_container),
 ):
-    settings = get_settings()
+    settings = container.settings
     if len(body.source.encode("utf-8")) > settings.max_source_bytes:
         raise ApiError("VALIDATION_ERROR", "source vượt quá giới hạn", 400)
     problem = await get_problem(db, body.problemId)

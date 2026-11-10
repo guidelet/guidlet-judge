@@ -1,4 +1,4 @@
-"""Truy cập trực tiếp Ollama cho lệnh chat phụ trợ (auto-title, health check)."""
+"""Adapter Ollama cho lệnh chat phụ trợ (đặt tiêu đề, health check)."""
 
 from __future__ import annotations
 
@@ -8,24 +8,29 @@ from typing import Any
 
 import httpx
 
-from ktoxz.config import get_settings
+from ktoxz.errors import ModelProviderError
 from ktoxz.logging_setup import get_logger
 
 log = get_logger(__name__)
 
 
-class ModelProviderError(Exception):
-    def __init__(self, message: str, *, transient: bool = False) -> None:
-        super().__init__(message)
-        self.transient = transient
-
-
 class OllamaProvider:
-    def __init__(self) -> None:
-        s = get_settings()
-        self.base_url = s.ollama_base_url.rstrip("/")
-        self.chat_model = s.chat_model
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0))
+    """Cài port `ChatModel` qua `/api/chat` của Ollama.
+
+    Args:
+        base_url: Gốc Ollama.
+        chat_model: Tên model; model không có thì báo lỗi, không đổi sang model khác (E3).
+        retries: Số lần thử tối đa cho lỗi tạm thời (E4).
+        client: httpx client (test truyền client giả).
+    """
+
+    def __init__(
+        self, base_url: str, chat_model: str, *, retries: int = 2, client: httpx.AsyncClient | None = None
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.chat_model = chat_model
+        self.retries = retries
+        self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0))
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -37,8 +42,12 @@ class OllamaProvider:
         temperature: float = 0.2,
         max_tokens: int = 1024,
         json_mode: bool = False,
-        retries: int = 2,
     ) -> str:
+        """Gửi một lượt chat, trả nội dung text.
+
+        Raises:
+            ModelProviderError: model không tồn tại, phản hồi rỗng/hỏng, hoặc hết lượt thử.
+        """
         payload: dict[str, Any] = {
             "model": self.chat_model,
             "messages": messages,
@@ -48,7 +57,7 @@ class OllamaProvider:
         if json_mode:
             payload["format"] = "json"
         last_exc: Exception | None = None
-        for attempt in range(retries):
+        for attempt in range(self.retries):
             try:
                 r = await self._client.post(f"{self.base_url}/api/chat", json=payload)
                 if r.status_code == 404:
@@ -57,19 +66,20 @@ class OllamaProvider:
                     raise ModelProviderError(f"ollama 5xx: {r.status_code}", transient=True)
                 r.raise_for_status()
                 content = (r.json().get("message") or {}).get("content", "")
-                if not content:
+                if not isinstance(content, str) or not content:
                     raise ModelProviderError("Ollama trả phản hồi rỗng", transient=True)
                 return content
             except ModelProviderError:
                 raise
             except (httpx.TimeoutException, httpx.TransportError) as e:
                 last_exc = e
-            except Exception as e:  # noqa: BLE001
+            except (httpx.HTTPError, ValueError, AttributeError) as e:
                 raise ModelProviderError(f"chat thất bại: {e}") from e
             await asyncio.sleep(min(2**attempt * 0.5, 5.0) + random.uniform(0, 0.3))
         raise ModelProviderError(f"chat thất bại sau khi thử lại: {last_exc}", transient=True) from last_exc
 
     async def check(self) -> bool:
+        """True nếu model trả lời được một ping; lỗi mạng thì log và trả False."""
         try:
             r = await self._client.post(
                 f"{self.base_url}/api/chat",
@@ -81,17 +91,7 @@ class OllamaProvider:
                 },
                 timeout=30.0,
             )
-            return r.status_code == 200
-        except Exception as e:  # noqa: BLE001
+        except httpx.HTTPError as e:
             log.warning("ollama_check_failed", error=str(e)[:160])
             return False
-
-
-_provider: OllamaProvider | None = None
-
-
-def get_model_provider() -> OllamaProvider:
-    global _provider
-    if _provider is None:
-        _provider = OllamaProvider()
-    return _provider
+        return r.status_code == 200

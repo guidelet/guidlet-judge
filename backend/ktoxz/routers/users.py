@@ -9,11 +9,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ktoxz.db import get_db
+from ktoxz.deps import get_db
+from ktoxz.errors import ApiError
 from ktoxz.models import Session, Submission, User, new_id, utcnow
 from ktoxz.security import hash_password
 from ktoxz.serializers import user_dto
-from ktoxz.services.auth_service import ApiError, require_admin
+from ktoxz.services.auth_service import require_admin
 
 router = APIRouter(prefix="/api/v1/users", tags=["users"])
 

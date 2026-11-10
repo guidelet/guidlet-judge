@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 
-from ktoxz.db import session_scope
 from ktoxz.models import JudgeJob, Submission, new_id
-from ktoxz.services import worker as judge_worker
+from ktoxz.services.worker import JudgeWorker
 from tests.conftest import csrf_headers
 
 
@@ -23,7 +22,7 @@ class FakeJudge:
         return {
             "mode": "ONLINE_JUDGE",
             "results": [
-                {"id": t["id"], "verdict": v, "stdout": "", "stderr": "", "elapsedMs": 12}
+                {"id": t.id, "verdict": v, "stdout": "", "stderr": "", "elapsedMs": 12}
                 for t, v in zip(tests, self.verdicts, strict=True)
             ],
         }
@@ -44,7 +43,7 @@ async def _sample_problem_id(client) -> str:
     return next(p["id"] for p in problems if p["slug"] == "tong-hai-so")
 
 
-async def test_submit_creates_queued_job(user_client, client):
+async def test_submit_creates_queued_job(user_client, client, database):
     pid = await _sample_problem_id(client)
     sid = await _submit(user_client, pid)
     detail = (await user_client.get(f"/api/v1/submissions/{sid}", headers=csrf_headers(user_client))).json()[
@@ -53,7 +52,7 @@ async def test_submit_creates_queued_job(user_client, client):
     assert detail["status"] == "QUEUED"
     # maxScore chỉ có sau khi worker chấm (giống hợp đồng bản cũ)
     assert detail["maxScore"] == 0
-    async with session_scope() as db:
+    async with database.session_scope() as db:
         jobs = (await db.execute(sa.select(JudgeJob).where(JudgeJob.submission_id == sid))).scalars().all()
         assert len(jobs) == 1 and jobs[0].status == "QUEUED"
 
@@ -108,11 +107,11 @@ async def test_submission_privacy(user_client, admin_client, client):
     assert response.json()["submission"]["source"] == "print(3)"
 
 
-async def test_worker_all_ac(user_client, client):
+async def test_worker_all_ac(user_client, client, database):
     pid = await _sample_problem_id(client)
     sid = await _submit(user_client, pid, source="print(3)")
     job = JudgeJob(id=new_id("job"), submission_id=sid, attempts=0)
-    verdict = await judge_worker.process_job(job, "test-worker", FakeJudge())
+    verdict = await JudgeWorker(database, FakeJudge(), "test-worker").execute(job)
     assert verdict == "AC"
     detail = (await user_client.get(f"/api/v1/submissions/{sid}", headers=csrf_headers(user_client))).json()[
         "submission"
@@ -123,11 +122,11 @@ async def test_worker_all_ac(user_client, client):
     assert [t["verdict"] for t in detail["tests"]] == ["AC", "AC", "AC"]
 
 
-async def test_worker_partial_then_compile_error(user_client, client):
+async def test_worker_partial_then_compile_error(user_client, client, database):
     pid = await _sample_problem_id(client)
     sid = await _submit(user_client, pid, source="print(9)")
     job = JudgeJob(id=new_id("job"), submission_id=sid, attempts=0)
-    verdict = await judge_worker.process_job(job, "test-worker", FakeJudge(verdicts=["AC", "WA", "TLE"]))
+    verdict = await JudgeWorker(database, FakeJudge(verdicts=["AC", "WA", "TLE"]), "test-worker").execute(job)
     assert verdict == "WA"
     detail = (await user_client.get(f"/api/v1/submissions/{sid}", headers=csrf_headers(user_client))).json()[
         "submission"
@@ -138,9 +137,9 @@ async def test_worker_partial_then_compile_error(user_client, client):
     # rejudge: lần này lỗi biên dịch
     sid2 = await _submit(user_client, pid, source="print(")
     job2 = JudgeJob(id=new_id("job"), submission_id=sid2, attempts=0)
-    verdict = await judge_worker.process_job(
-        job2, "test-worker", FakeJudge(compile_error="SyntaxError: unexpected EOF")
-    )
+    verdict = await JudgeWorker(
+        database, FakeJudge(compile_error="SyntaxError: unexpected EOF"), "test-worker"
+    ).execute(job2)
     assert verdict == "CE"
     detail = (await user_client.get(f"/api/v1/submissions/{sid2}", headers=csrf_headers(user_client))).json()[
         "submission"
@@ -149,16 +148,16 @@ async def test_worker_partial_then_compile_error(user_client, client):
     assert "SyntaxError" in detail["compileOutput"]
 
 
-async def test_worker_marks_ie_on_judge_failure(user_client, client):
+async def test_worker_marks_ie_on_judge_failure(user_client, client, database):
     class BrokenJudge:
         async def evaluate(self, **kwargs):
             raise RuntimeError("testgen offline")
 
     pid = await _sample_problem_id(client)
     sid = await _submit(user_client, pid)
-    worked = await judge_worker.process_next("test-worker", BrokenJudge())
+    worked = await JudgeWorker(database, BrokenJudge(), "test-worker").run_once()
     assert worked is True
-    async with session_scope() as db:
+    async with database.session_scope() as db:
         submission = (await db.execute(sa.select(Submission).where(Submission.id == sid))).scalar_one()
         assert submission.status == "IE"
 

@@ -6,8 +6,7 @@ import asyncio
 
 import pytest
 
-from ktoxz.services import run_service
-from ktoxz.services.agent_tools import RunScope, build_tools
+from ktoxz.services.agent_tools import RunScope
 from tests.conftest import csrf_headers
 
 
@@ -23,7 +22,7 @@ class FakeHarness:
 
     async def stream(self, *, scope, system_prompt, history, user_envelope, recursion_limit=None):
         self.stream_calls += 1
-        from ktoxz.services.harness_service import HarnessEvent
+        from ktoxz.ports import AgentEvent as HarnessEvent
 
         yield HarnessEvent("token", {"text": "Kết quả "})
         yield HarnessEvent("tool_started", {"tool_call_id": "c1", "name": "list_problems", "args": "{}"})
@@ -37,9 +36,10 @@ class FakeHarness:
 
 
 @pytest.fixture
-def fake_harness(monkeypatch):
+def fake_harness(monkeypatch, app):
     fake = FakeHarness()
-    monkeypatch.setattr(run_service, "get_harness_service", lambda: fake)
+    fake.executor = app.state.container.executor
+    monkeypatch.setattr(fake.executor, "agent", fake)
     return fake
 
 
@@ -147,14 +147,14 @@ async def test_cancel_run(admin_client, fake_harness, monkeypatch):
             self.stop.set()
 
         async def stream(self, **kwargs):
-            from ktoxz.services.harness_service import HarnessEvent
+            from ktoxz.ports import AgentEvent as HarnessEvent
 
             yield HarnessEvent("token", {"text": "đang"})
             await self.stop.wait()
             yield HarnessEvent("done", {})
 
     slow = SlowHarness()
-    monkeypatch.setattr(run_service, "get_harness_service", lambda: slow)
+    monkeypatch.setattr(fake_harness.executor, "agent", slow)
 
     thread_id = await _new_thread(admin_client)
     body = await _send(admin_client, thread_id, "Câu hỏi chậm")
@@ -180,14 +180,14 @@ async def test_active_run_blocks_new_message(admin_client, fake_harness, monkeyp
             self.stop.set()
 
         async def stream(self, **kwargs):
-            from ktoxz.services.harness_service import HarnessEvent
+            from ktoxz.ports import AgentEvent as HarnessEvent
 
             yield HarnessEvent("token", {"text": "…"})
             await self.stop.wait()
             yield HarnessEvent("done", {})
 
     slow = SlowHarness()
-    monkeypatch.setattr(run_service, "get_harness_service", lambda: slow)
+    monkeypatch.setattr(fake_harness.executor, "agent", slow)
     thread_id = await _new_thread(admin_client)
     await _send(admin_client, thread_id, "lượt 1")
     await asyncio.sleep(0.3)
@@ -206,7 +206,7 @@ async def test_active_run_blocks_new_message(admin_client, fake_harness, monkeyp
         )
 
 
-async def test_tool_scoping_by_role(user_client, admin_client, client):
+async def test_tool_scoping_by_role(user_client, admin_client, client, app):
     """list_submissions của user thường không thấy submission của người khác."""
     # sv001 nộp 1 bài
     problems = (await client.get("/api/v1/problems")).json()["problems"]
@@ -218,7 +218,7 @@ async def test_tool_scoping_by_role(user_client, admin_client, client):
     )
     assert response.status_code == 202
 
-    tools = {t.name: t for t in build_tools()}
+    tools = {t.name: t for t in app.state.container.agent_tools}
     assert set(tools) == {
         "list_problems",
         "get_problem",
@@ -255,10 +255,10 @@ async def test_tool_scoping_by_role(user_client, admin_client, client):
         current_scope.reset(token)
 
 
-async def test_get_problem_hides_hidden_tests(client):
+async def test_get_problem_hides_hidden_tests(client, app):
     from ktoxz.services.agent_tools import current_scope
 
-    tools = {t.name: t for t in build_tools()}
+    tools = {t.name: t for t in app.state.container.agent_tools}
     problems = (await client.get("/api/v1/problems")).json()["problems"]
     pid = next(p["id"] for p in problems if p["slug"] == "tong-hai-so")
     token = current_scope.set(RunScope(run_id="run_t", user_id="usr_t", thread_id="thd_t", is_admin=False))

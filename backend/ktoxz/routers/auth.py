@@ -10,15 +10,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ktoxz.db import get_db
+from ktoxz.container import AppContainer
+from ktoxz.deps import get_container, get_db
+from ktoxz.errors import ApiError
 from ktoxz.logging_setup import get_logger
 from ktoxz.models import Session, User, utcnow
 from ktoxz.security import hash_password, hash_token, verify_password
 from ktoxz.serializers import user_dto
 from ktoxz.services.auth_service import (
     SESSION_COOKIE,
-    ApiError,
-    check_login_rate,
     clear_session,
     create_session,
     get_current_user,
@@ -47,13 +47,14 @@ async def login(
     request: Request,
     response: JSONResponse,
     db: AsyncSession = Depends(get_db),
+    container: AppContainer = Depends(get_container),
 ):
-    check_login_rate(request.client.host if request.client else "unknown")
+    container.login_limiter.check(request.client.host if request.client else "unknown")
     user = await do_login(db, body.username, body.password)
     await db.execute(delete(Session).where(Session.expires_at <= datetime.now(UTC)))
-    token, csrf = await create_session(db, user)
+    token, csrf = await create_session(db, user, container.settings)
     await db.commit()
-    set_session_cookies(response, token, csrf)
+    set_session_cookies(response, token, csrf, container.settings)
     return {"user": user_dto(user)}
 
 
@@ -75,7 +76,7 @@ async def me(request: Request, db: AsyncSession = Depends(get_db)):
         return {"user": None}
     try:
         user = await get_current_user(request, db)
-    except Exception:  # noqa: BLE001
+    except ApiError:  # phiên hết hạn hoặc user bị khóa: coi như chưa đăng nhập
         return {"user": None}
     return {"user": user_dto(user)}
 

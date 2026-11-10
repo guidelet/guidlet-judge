@@ -1,0 +1,238 @@
+"""Adapter Octop HarnessAgent + Ollama, chặn mọi tool hệ thống.
+
+Chỉ đăng ký tool read-only của KtoxzJudge. Phát hiện lặp: cùng một tool + args
+gọi 3 lần thì dừng stream thay vì cháy recursion_limit.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from octop_harness import ChatRequest, HarnessAgent, HarnessAgentConfig, ModelConfig, ProviderConfig
+
+from ktoxz.domain.scope import RunScope
+from ktoxz.errors import AgentRuntimeError
+from ktoxz.logging_setup import get_logger
+from ktoxz.ports import AgentEvent
+from ktoxz.services.agent_tools import current_scope
+
+log = get_logger(__name__)
+
+LOOP_REPEAT_LIMIT = 3
+
+# Tool có sẵn của deepagents/octop đụng filesystem, shell, mạng, media, team: tắt hết.
+DISABLED_BUILTIN_TOOLS = frozenset(
+    {
+        "ls",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "delete",
+        "glob",
+        "grep",
+        "execute",
+        "browser_use",
+        "web_fetch",
+        "web_search",
+        "execute_shell",
+        "shell",
+        "send_file_to_user",
+        "generate_image",
+        "generate_video",
+        "task",
+        "ask_agent",
+        "agent_list",
+    }
+)
+
+
+@dataclass(frozen=True)
+class HarnessSettings:
+    ollama_base_url: str
+    chat_model: str
+    workspace: Path
+
+
+class HarnessService:
+    """Cài port `AgentRuntime`; dựng HarnessAgent lười ở lần chạy đầu.
+
+    Args:
+        settings: Model và workspace ảo của harness.
+        tools: Tool LangChain đã gắn phụ thuộc (xem `agent_tools.build_tools`).
+    """
+
+    def __init__(self, settings: HarnessSettings, tools: Sequence[Any]) -> None:
+        self._settings = settings
+        self._tools = list(tools)
+        self._agent: HarnessAgent | None = None
+        self._lock = asyncio.Lock()
+        self._build_attempted = False
+
+    async def get_agent(self) -> HarnessAgent:
+        """Trả agent đã dựng; build lỗi một lần thì không thử lại (tránh treo mỗi lượt).
+
+        Raises:
+            AgentRuntimeError: lần build trước đã thất bại.
+        """
+        if self._agent is None:
+            async with self._lock:
+                if self._agent is None:
+                    if self._build_attempted:
+                        raise AgentRuntimeError("harness build trước đó thất bại — kiểm tra cấu hình Ollama")
+                    self._build_attempted = True
+                    self._agent = await asyncio.to_thread(self._build_agent)
+        return self._agent
+
+    def _build_agent(self) -> HarnessAgent:
+        s = self._settings
+        provider = ProviderConfig(
+            id="ollama",
+            base_url=f"{s.ollama_base_url.rstrip('/')}/v1",
+            api_key="ollama",
+            protocol="openai",
+            models=[
+                ModelConfig(
+                    id=s.chat_model,
+                    name=s.chat_model,
+                    max_input_tokens=128000,
+                    context_window=131072,
+                    max_output_tokens=8192,
+                )
+            ],
+        )
+        cfg = HarnessAgentConfig(
+            name="ktoxzjudge",
+            workspace_dir=str(s.workspace),
+            providers=[provider],
+            default_model=f"ollama/{s.chat_model}",
+            # Không shell, không filesystem host: workspace ảo của harness thôi;
+            # tools_disabled là tầng phòng thủ thứ hai.
+            backend={"type": "filesystem", "root_dir": str(s.workspace)},
+            web_search_tools=False,
+            ask_user_enabled=False,
+            team_enabled=False,
+            memory_enabled=False,
+            memory=None,
+            media_generation=None,
+            acp_delegate_enabled=False,
+            pii_enabled=False,
+            tool_guard_enabled=True,
+            # octop khai báo Literal['en','zh']; giữ 'vi' như hành vi đang chạy (R1).
+            # Nhánh harness_v1 đang đổi sang 'en': đó là quyết định tính năng, không thuộc refactor.
+            language="vi",  # type: ignore[arg-type]
+            todos_enabled=True,
+            skills_dir=None,
+            subagents_auto_load=False,
+            tools_disabled=DISABLED_BUILTIN_TOOLS,
+        )
+        agent = HarnessAgent(cfg)
+        agent.append_mcp_tools(self._tools)
+        log.info("harness_agent_built", model=s.chat_model)
+        return agent
+
+    @staticmethod
+    def harness_thread_id(thread_id: str) -> str:
+        return f"ktoxz-thread-{thread_id}"
+
+    async def cancel(self, thread_id: str) -> None:
+        if self._agent is not None:
+            self._agent.cancel(self.harness_thread_id(thread_id))
+
+    async def close(self) -> None:
+        if self._agent is not None:
+            self._agent.close()
+
+    async def stream(
+        self,
+        *,
+        scope: RunScope,
+        system_prompt: str,
+        history: list[dict[str, str]],
+        user_envelope: str,
+        recursion_limit: int | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """Chạy một lượt agent; yield sự kiện đã chuẩn hóa, kết thúc bằng `done`."""
+        agent = await self.get_agent()
+        token = current_scope.set(scope)
+        try:
+            req = ChatRequest(
+                messages=(
+                    [{"role": "system", "content": system_prompt}]
+                    + history
+                    + [{"role": "user", "content": user_envelope}]
+                ),
+                thread_id=self.harness_thread_id(scope.thread_id),
+                user=scope.user_id,
+                source="ktoxzjudge-web",
+                recursion_limit=recursion_limit,
+            )
+            seen_tool_calls: set[str] = set()
+            call_counts: dict[str, int] = {}
+            async for chunk in agent.stream(req):
+                ev = map_chunk(chunk, seen_tool_calls)
+                if ev is None:
+                    continue
+                if ev.type == "tool_started":
+                    sig = f"{ev.data.get('name', '')}:{ev.data.get('args', '')}"
+                    call_counts[sig] = call_counts.get(sig, 0) + 1
+                    if call_counts[sig] >= LOOP_REPEAT_LIMIT:
+                        log.warning(
+                            "agent_loop_detected",
+                            thread=scope.thread_id,
+                            tool=ev.data.get("name"),
+                            signature=sig[:200],
+                        )
+                        yield AgentEvent(
+                            "tool_finished",
+                            {
+                                "tool_call_id": ev.data.get("tool_call_id"),
+                                "name": ev.data.get("name"),
+                                "result": "Lặp lại cùng một thao tác 3 lần — dừng để tránh vòng lặp.",
+                            },
+                        )
+                        break
+                yield ev
+            yield AgentEvent("done", {})
+        finally:
+            current_scope.reset(token)
+
+
+def map_chunk(chunk: Mapping[str, Any], seen: set[str]) -> AgentEvent | None:
+    """Đổi chunk của octop sang `AgentEvent`; bỏ chunk tool_call trùng id."""
+    t = chunk.get("type")
+    t = getattr(t, "value", t)  # enum → str
+    if t == "token":
+        return AgentEvent("token", {"text": chunk.get("content", "")})
+    if t == "tool_call_chunk":
+        cid = chunk.get("id") or ""
+        if cid and cid in seen:
+            return None
+        if cid:
+            seen.add(cid)
+        return AgentEvent(
+            "tool_started",
+            {"tool_call_id": cid, "name": chunk.get("name", ""), "args": chunk.get("args", "")},
+        )
+    if t == "tool_result":
+        out = None
+        for m in chunk.get("messages") or []:
+            out = AgentEvent(
+                "tool_finished",
+                {
+                    "tool_call_id": getattr(m, "tool_call_id", None) or "",
+                    "name": getattr(m, "name", "") or "",
+                    "result": str(getattr(m, "content", "") or ""),
+                },
+            )
+        return out
+    if t == "usage":
+        u = chunk.get("usage") or {}
+        return AgentEvent(
+            "usage",
+            {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0)},
+        )
+    return None

@@ -8,17 +8,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ktoxz.db import get_db
+from ktoxz.deps import get_container, get_db
+from ktoxz.errors import ApiError
 from ktoxz.models import AssistantMessage, AssistantThread, Run, ToolRun, User
 from ktoxz.serializers import message_dto, run_dto, thread_dto, tool_run_dto
-from ktoxz.services.auth_service import ApiError, require_csrf
-from ktoxz.services.run_service import (
-    create_user_message_run,
-    get_executor,
-    sse_stream,
-)
+from ktoxz.services.auth_service import require_csrf
+from ktoxz.services.run_service import RunExecutor, create_user_message_run
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
+
+
+def get_executor(request: Request) -> RunExecutor:
+    return get_container(request).executor
 
 
 async def _owned_thread(thread_id: str, user: User, db: AsyncSession) -> AssistantThread:
@@ -119,6 +120,7 @@ async def send_message(
     body: SendMessageBody,
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
+    executor: RunExecutor = Depends(get_executor),
 ):
     thread = await _owned_thread(thread_id, user, db)
     message, run = await create_user_message_run(
@@ -129,7 +131,7 @@ async def send_message(
         content=body.content,
     )
     await db.commit()
-    get_executor().launch(run.id)
+    executor.launch(run.id)
     return {"message": message_dto(message), "run": run_dto(run)}
 
 
@@ -161,11 +163,12 @@ async def cancel_run(
     run_id: str,
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
+    executor: RunExecutor = Depends(get_executor),
 ):
     run = await _owned_run(run_id, user, db)
     if run.status in ("completed", "failed", "cancelled"):
         return {"run": run_dto(run)}
-    await get_executor().request_cancel(run.id)
+    await executor.request_cancel(run.id)
     await db.commit()
     r = await db.execute(select(Run).where(Run.id == run.id))
     return {"run": run_dto(r.scalar_one())}
@@ -178,18 +181,15 @@ async def run_events(
     after: int | None = None,
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
+    executor: RunExecutor = Depends(get_executor),
 ):
     """SSE từ event store; hỗ trợ Last-Event-ID / ?after."""
     await _owned_run(run_id, user, db)  # phân quyền
     last_event_id = request.headers.get("last-event-id")
     cursor = after if after is not None else (int(last_event_id) if last_event_id else 0)
 
-    async def gen():
-        async for chunk in sse_stream(run_id, cursor):
-            yield chunk
-
     return StreamingResponse(
-        gen(),
+        executor.sse(run_id, cursor),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

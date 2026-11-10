@@ -8,15 +8,17 @@ thân thiện để model tự sửa.
 from __future__ import annotations
 
 import contextvars
-from dataclasses import dataclass
-from typing import Any
 
 import sqlalchemy as sa
+from langchain_core.tools import BaseTool, tool
+from sqlalchemy.exc import SQLAlchemyError
 
-from ktoxz.config import get_settings
-from ktoxz.db import session_scope
+from ktoxz.adapters.database import Database
+from ktoxz.domain.scope import RunScope
+from ktoxz.domain.text_budget import join_budgeted
+from ktoxz.errors import TestgenUnavailable
 from ktoxz.logging_setup import get_logger
-from ktoxz.services.testgen_client import get_testgen_client
+from ktoxz.ports import TestgenGateway
 
 log = get_logger(__name__)
 
@@ -24,14 +26,9 @@ MAX_TOOL_OUTPUT_CHARS = 6000
 IN_FLIGHT = ("QUEUED", "COMPILING", "RUNNING")
 
 
-@dataclass
-class RunScope:
-    run_id: str
-    user_id: str
-    thread_id: str
-    is_admin: bool = False
-
-
+# ContextVar (không phải biến toàn cục): giá trị riêng cho từng task asyncio, harness đặt
+# trước mỗi lượt. Tool do model gọi nên không nhận scope qua tham số được; lọc quyền
+# luôn lấy từ đây, không bao giờ từ đối số model đưa vào.
 current_scope: contextvars.ContextVar[RunScope | None] = contextvars.ContextVar(
     "ktoxz_run_scope", default=None
 )
@@ -44,37 +41,26 @@ def _get_scope() -> RunScope:
     return s
 
 
-def _join_budgeted(parts: list[str], cap: int | None = None) -> str:
-    """Ghép các khối kết quả nguyên vẹn dưới ngưỡng ký tự.
-
-    Không cắt giữa khối: UUID bị cắt cụt khiến model gọi tool theo với id hỏng.
-    """
-    cap = cap or get_settings().max_tool_output_chars
-    out: list[str] = []
-    used = 0
-    dropped = 0
-    for p in parts:
-        if used + len(p) + 5 > cap and out:
-            dropped += 1
-            continue
-        out.append(p)
-        used += len(p) + 5
-    text = "\n\n---\n\n".join(out)
-    if dropped:
-        text += (
-            f"\n\n(đã lược bỏ {dropped} kết quả ít liên quan hơn do giới hạn độ dài — "
-            "thu hẹp truy vấn nếu cần)"
-        )
-    return text
-
-
 def _tool_error(tool: str, e: Exception) -> str:
     log.warning("agent_tool_error", tool=tool, error=str(e)[:300])
     return f"Lỗi công cụ ({tool}): {str(e)[:200]}. Hãy kiểm tra lại id rồi thử lại."
 
 
-def build_tools() -> list[Any]:
-    from langchain_core.tools import tool
+def build_tools(database: Database, testgen: TestgenGateway, max_output_chars: int) -> list[BaseTool]:
+    """Dựng 9 tool read-only, gắn sẵn DB và client TestcaseGenerator.
+
+    Args:
+        database: Kết nối DB của tiến trình.
+        testgen: Gateway đọc dữ liệu sinh testcase.
+        max_output_chars: Ngưỡng ký tự khi ghép nhiều kết quả.
+
+    Returns:
+        Danh sách tool LangChain để đăng ký vào agent.
+    """
+    session_scope = database.session_scope
+
+    def _join_budgeted(parts: list[str]) -> str:
+        return join_budgeted(parts, max_output_chars)
 
     @tool
     async def list_problems(limit: int = 30) -> str:
@@ -98,7 +84,7 @@ def build_tools() -> list[Any]:
                         {"lim": max(1, min(int(limit or 30), 50))},
                     )
                 ).fetchall()
-        except Exception as e:  # noqa: BLE001
+        except (SQLAlchemyError, ValueError, TypeError) as e:
             return _tool_error("list_problems", e)
         if not rows:
             return "Chưa có bài toán nào trên hệ thống."
@@ -147,7 +133,7 @@ def build_tools() -> list[Any]:
                         {"pid": row[0]},
                     )
                 ).fetchone()
-        except Exception as e:  # noqa: BLE001
+        except (SQLAlchemyError, ValueError, TypeError) as e:
             return _tool_error("get_problem", e)
         head = (
             f"id={row[0]} | {row[1]}\nGiới hạn: {row[3]}ms, {row[4]}MB, checker={row[5]}, "
@@ -183,7 +169,7 @@ def build_tools() -> list[Any]:
                         {"q": like, "lim": max(1, min(int(limit or 8), 20))},
                     )
                 ).fetchall()
-        except Exception as e:  # noqa: BLE001
+        except (SQLAlchemyError, ValueError, TypeError) as e:
             return _tool_error("search_statements", e)
         if not rows:
             return "Không tìm thấy bài toán phù hợp với từ khóa."
@@ -224,7 +210,7 @@ def build_tools() -> list[Any]:
                     )
                     params = {"uid": scope.user_id, "lim": max(1, min(int(limit or 20), 50))}
                 rows = (await db.execute(sa.text(sql), params)).fetchall()
-        except Exception as e:  # noqa: BLE001
+        except (SQLAlchemyError, ValueError, TypeError) as e:
             return _tool_error("list_submissions", e)
         if not rows:
             return "Không có submission nào trong phạm vi này."
@@ -273,7 +259,7 @@ def build_tools() -> list[Any]:
                         {"sid": sid},
                     )
                 ).fetchall()
-        except Exception as e:  # noqa: BLE001
+        except (SQLAlchemyError, ValueError, TypeError) as e:
             return _tool_error("get_submission_result", e)
         out = (
             f"id={head[0]} | {head[1]} | {head[2]} | {head[3]} | trạng thái={head[4]} | "
@@ -313,7 +299,7 @@ def build_tools() -> list[Any]:
                             {"uid": scope.user_id},
                         )
                     ).fetchall()
-        except Exception as e:  # noqa: BLE001
+        except (SQLAlchemyError, ValueError, TypeError) as e:
             return _tool_error("get_queue_status", e)
         if not rows:
             return "Hàng đợi trống — không có bài nào đang chờ chấm."
@@ -327,8 +313,8 @@ def build_tools() -> list[Any]:
             limit: Số job tối đa (1-20).
         """
         try:
-            jobs = await get_testgen_client().list_generation_jobs(max(1, min(int(limit or 10), 20)))
-        except Exception as e:  # noqa: BLE001
+            jobs = await testgen.list_generation_jobs(max(1, min(int(limit or 10), 20)))
+        except (TestgenUnavailable, ValueError, TypeError) as e:
             return (
                 f"Không lấy được danh sách generation job (dịch vụ TestcaseGenerator "
                 f"chưa chạy hoặc lỗi: {str(e)[:160]})."
@@ -345,8 +331,8 @@ def build_tools() -> list[Any]:
             job_id: Id của generation job (lấy từ list_generation_jobs).
         """
         try:
-            job = await get_testgen_client().get_generation_job(str(job_id).strip())
-        except Exception as e:  # noqa: BLE001
+            job = await testgen.get_generation_job(str(job_id).strip())
+        except (TestgenUnavailable, ValueError, TypeError) as e:
             return f"Lỗi khi truy vấn job: {str(e)[:200]}"
         if job is None:
             return "Không tìm thấy generation job với id này."
@@ -360,8 +346,8 @@ def build_tools() -> list[Any]:
             chat_id: Id hội thoại trên TestcaseGenerator (lấy từ kết quả job hoặc giao diện chat sinh test).
         """
         try:
-            suite = await get_testgen_client().get_certified_suite(str(chat_id).strip())
-        except Exception as e:  # noqa: BLE001
+            suite = await testgen.get_certified_suite(str(chat_id).strip())
+        except (TestgenUnavailable, ValueError, TypeError) as e:
             return f"Lỗi khi truy vấn certified suite: {str(e)[:200]}"
         if suite is None:
             return "Không tìm thấy certified suite cho hội thoại này."

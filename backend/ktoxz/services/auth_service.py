@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import secrets
-import time as _time
 from datetime import UTC, datetime, timedelta
 
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Depends, Request, Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ktoxz.config import get_settings
-from ktoxz.db import get_db
+from ktoxz.config import Settings
+from ktoxz.deps import get_db
+from ktoxz.errors import ApiError
 from ktoxz.models import Session, User
+from ktoxz.ports import Clock
 from ktoxz.security import (
     constant_time_eq,
     hash_token,
@@ -25,13 +26,6 @@ SESSION_COOKIE = "ktoxz_session"
 CSRF_COOKIE = "ktoxz_csrf"
 
 
-class ApiError(HTTPException):
-    def __init__(self, code: str, message: str, status_code: int = 400) -> None:
-        super().__init__(status_code=status_code, detail=message)
-        self.error_code = code
-        self.error_message = message
-
-
 async def login(db: AsyncSession, username: str, password: str) -> User:
     r = await db.execute(select(User).where(func.lower(User.username) == username.strip().lower()))
     user = r.scalar_one_or_none()
@@ -40,10 +34,10 @@ async def login(db: AsyncSession, username: str, password: str) -> User:
     return user
 
 
-async def create_session(db: AsyncSession, user: User) -> tuple[str, str]:
+async def create_session(db: AsyncSession, user: User, settings: Settings) -> tuple[str, str]:
     token = new_session_token()
     csrf = new_csrf_token()
-    s = get_settings()
+    s = settings
     db.add(
         Session(
             user_id=user.id,
@@ -56,8 +50,8 @@ async def create_session(db: AsyncSession, user: User) -> tuple[str, str]:
     return token, csrf
 
 
-def set_session_cookies(response: Response, token: str, csrf: str) -> None:
-    s = get_settings()
+def set_session_cookies(response: Response, token: str, csrf: str, settings: Settings) -> None:
+    s = settings
     response.set_cookie(
         SESSION_COOKIE,
         token,
@@ -123,21 +117,34 @@ async def require_admin(user: User = Depends(require_csrf)) -> User:
     return user
 
 
-# --- Giới hạn tốc độ đăng nhập đơn giản (theo IP, trong bộ nhớ) ---
-
-_login_attempts: dict[str, list[float]] = {}
-_RATE_WINDOW = 300.0
-_RATE_MAX = 20
-
-
-def check_login_rate(ip: str) -> None:
-    now = _time.time()
-    window = [t for t in _login_attempts.get(ip, []) if now - t < _RATE_WINDOW]
-    if len(window) >= _RATE_MAX:
-        raise ApiError("rate_limited", "Quá nhiều lần thử — thử lại sau ít phút", 429)
-    window.append(now)
-    _login_attempts[ip] = window
-
-
 def random_request_key() -> str:
     return secrets.token_hex(16)
+
+
+class LoginRateLimiter:
+    """Giới hạn số lần đăng nhập theo IP trong cửa sổ trượt, giữ trong bộ nhớ tiến trình.
+
+    Args:
+        clock: Nguồn thời gian (test dùng đồng hồ giả).
+        window_seconds: Độ dài cửa sổ.
+        max_attempts: Số lần tối đa trong cửa sổ.
+    """
+
+    def __init__(self, clock: Clock, window_seconds: float = 300.0, max_attempts: int = 20) -> None:
+        self._clock = clock
+        self._window = window_seconds
+        self._max = max_attempts
+        self._attempts: dict[str, list[float]] = {}
+
+    def check(self, ip: str) -> None:
+        """Ghi nhận một lần thử.
+
+        Raises:
+            ApiError: 429 khi vượt giới hạn.
+        """
+        now = self._clock.monotonic()
+        window = [t for t in self._attempts.get(ip, []) if now - t < self._window]
+        if len(window) >= self._max:
+            raise ApiError("rate_limited", "Quá nhiều lần thử — thử lại sau ít phút", 429)
+        window.append(now)
+        self._attempts[ip] = window

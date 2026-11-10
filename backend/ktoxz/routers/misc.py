@@ -2,39 +2,37 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
-from ktoxz.db import get_engine
+from ktoxz.container import AppContainer
+from ktoxz.deps import get_container
+from ktoxz.errors import ApiError, JudgeUnavailable
 from ktoxz.logging_setup import get_logger
-from ktoxz.services.judge_client import JudgeUnavailable, get_judge_client
-from ktoxz.services.model_provider import get_model_provider
 
 log = get_logger(__name__)
 router = APIRouter(tags=["ops"])
 
 
 @router.get("/healthz")
-async def healthz():
+async def healthz() -> dict[str, str]:
     return {"service": "ktoxzjudge-backend", "status": "ok"}
 
 
 @router.get("/api/ready")
-async def ready():
+async def ready(container: AppContainer = Depends(get_container)) -> dict[str, object]:
     """Trạng thái deps: db (bắt buộc), ollama + testgen (tùy chọn, có thể muộn)."""
     checks: dict[str, bool | str] = {}
     try:
-        async with get_engine().connect() as conn:
+        async with container.database.engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         checks["database"] = True
-    except Exception as e:  # noqa: BLE001
+    except (SQLAlchemyError, OSError) as e:
         checks["database"] = str(e)[:160]
+    checks["ollama"] = await container.chat_model.check()
     try:
-        checks["ollama"] = await get_model_provider().check()
-    except Exception as e:  # noqa: BLE001
-        checks["ollama"] = str(e)[:160]
-    try:
-        await get_judge_client().languages()
+        await container.judge.languages()
         checks["testgen"] = True
     except JudgeUnavailable as e:
         checks["testgen"] = str(e)[:160]
@@ -44,11 +42,9 @@ async def ready():
 
 
 @router.get("/api/v1/languages")
-async def languages():
-    from ktoxz.services.auth_service import ApiError
-
+async def languages(container: AppContainer = Depends(get_container)) -> dict[str, object]:
     try:
-        rows = await get_judge_client().languages()
+        rows = await container.judge.languages()
     except JudgeUnavailable:
         raise ApiError("JUDGE_UNAVAILABLE", "Không tải được ngôn ngữ từ TestcaseGenerator", 503) from None
     return {"languages": rows}

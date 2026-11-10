@@ -12,11 +12,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ktoxz.db import get_db
+from ktoxz.deps import get_db
+from ktoxz.errors import ApiError
 from ktoxz.logging_setup import get_logger
 from ktoxz.models import Problem, Testcase, User, new_id, utcnow
 from ktoxz.serializers import problem_dto, testcase_dto
-from ktoxz.services.auth_service import ApiError, require_admin
+from ktoxz.services.auth_service import require_admin
 
 log = get_logger(__name__)
 

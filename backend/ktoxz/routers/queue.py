@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ktoxz.db import get_db
+from ktoxz.deps import get_db
 from ktoxz.models import Problem, Submission, TestResult, User
 from ktoxz.serializers import submission_dto
 from ktoxz.services.auth_service import require_user

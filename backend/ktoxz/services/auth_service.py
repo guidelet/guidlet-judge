@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 import time as _time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import delete, func, select
@@ -15,7 +15,6 @@ from ktoxz.db import get_db
 from ktoxz.models import Session, User
 from ktoxz.security import (
     constant_time_eq,
-    hash_password,
     hash_token,
     new_csrf_token,
     new_session_token,
@@ -50,7 +49,7 @@ async def create_session(db: AsyncSession, user: User) -> tuple[str, str]:
             user_id=user.id,
             token_hash=hash_token(token),
             csrf_token=csrf,
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=s.session_ttl_hours),
+            expires_at=datetime.now(UTC) + timedelta(hours=s.session_ttl_hours),
         )
     )
     await db.flush()
@@ -94,7 +93,7 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
         raise ApiError("unauthorized", "Chưa đăng nhập", 401)
     r = await db.execute(select(Session).where(Session.token_hash == hash_token(token)))
     sess = r.scalar_one_or_none()
-    if sess is None or sess.expires_at < datetime.now(timezone.utc):
+    if sess is None or sess.expires_at < datetime.now(UTC):
         raise ApiError("unauthorized", "Phiên không hợp lệ hoặc đã hết hạn", 401)
     r = await db.execute(select(User).where(User.id == sess.user_id))
     user = r.scalar_one_or_none()

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -50,7 +50,7 @@ async def login(
 ):
     check_login_rate(request.client.host if request.client else "unknown")
     user = await do_login(db, body.username, body.password)
-    await db.execute(delete(Session).where(Session.expires_at <= datetime.now(timezone.utc)))
+    await db.execute(delete(Session).where(Session.expires_at <= datetime.now(UTC)))
     token, csrf = await create_session(db, user)
     await db.commit()
     set_session_cookies(response, token, csrf)

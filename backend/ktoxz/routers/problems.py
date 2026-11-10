@@ -12,7 +12,6 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ktoxz.config import get_settings
 from ktoxz.db import get_db
 from ktoxz.logging_setup import get_logger
 from ktoxz.models import Problem, Testcase, User, new_id, utcnow
@@ -44,7 +43,7 @@ def _positive_int(value: object, fallback: int, mn: int, mx: int, field: str) ->
     try:
         parsed = int(parsed)
     except (TypeError, ValueError):
-        raise ApiError("VALIDATION_ERROR", f"{field} phải từ {mn} đến {mx}", 400)
+        raise ApiError("VALIDATION_ERROR", f"{field} phải từ {mn} đến {mx}", 400) from None
     if parsed < mn or parsed > mx:
         raise ApiError("VALIDATION_ERROR", f"{field} phải từ {mn} đến {mx}", 400)
     return parsed
@@ -237,7 +236,7 @@ async def create_testcase(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise ApiError("ORDINAL_EXISTS", f"Testcase số {body.ordinal} đã tồn tại", 409)
+        raise ApiError("ORDINAL_EXISTS", f"Testcase số {body.ordinal} đã tồn tại", 409) from None
     return {"testcase": testcase_dto(testcase)}
 
 
@@ -248,7 +247,7 @@ def parse_testcase_zip(data: bytes) -> list[tuple[int, str, str]]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
-        raise ApiError("INVALID_ZIP", "Không đọc được file ZIP", 400)
+        raise ApiError("INVALID_ZIP", "Không đọc được file ZIP", 400) from None
 
     pairs: dict[int, dict[str, str]] = {}
     total_bytes = 0
@@ -353,7 +352,7 @@ async def update_testcase(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise ApiError("ORDINAL_EXISTS", f"Testcase số {testcase.ordinal} đã tồn tại", 409)
+        raise ApiError("ORDINAL_EXISTS", f"Testcase số {testcase.ordinal} đã tồn tại", 409) from None
     return {"testcase": testcase_dto(testcase)}
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 
 from ktoxz.db import session_scope
-from ktoxz.models import JudgeJob, Problem, Submission, Testcase, new_id
+from ktoxz.models import JudgeJob, Submission, new_id
 from ktoxz.services import worker as judge_worker
 from tests.conftest import csrf_headers
 
@@ -24,7 +24,7 @@ class FakeJudge:
             "mode": "ONLINE_JUDGE",
             "results": [
                 {"id": t["id"], "verdict": v, "stdout": "", "stderr": "", "elapsedMs": 12}
-                for t, v in zip(tests, self.verdicts)
+                for t, v in zip(tests, self.verdicts, strict=True)
             ],
         }
 
@@ -156,7 +156,6 @@ async def test_worker_marks_ie_on_judge_failure(user_client, client):
 
     pid = await _sample_problem_id(client)
     sid = await _submit(user_client, pid)
-    job = JudgeJob(id=new_id("job"), submission_id=sid, attempts=0)
     worked = await judge_worker.process_next("test-worker", BrokenJudge())
     assert worked is True
     async with session_scope() as db:

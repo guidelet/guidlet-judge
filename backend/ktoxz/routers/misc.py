@@ -50,5 +50,5 @@ async def languages():
     try:
         rows = await get_judge_client().languages()
     except JudgeUnavailable:
-        raise ApiError("JUDGE_UNAVAILABLE", "Không tải được ngôn ngữ từ TestcaseGenerator", 503)
+        raise ApiError("JUDGE_UNAVAILABLE", "Không tải được ngôn ngữ từ TestcaseGenerator", 503) from None
     return {"languages": rows}

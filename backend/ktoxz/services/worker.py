@@ -11,14 +11,13 @@ import asyncio
 import contextlib
 import os
 import signal
-from datetime import timedelta
 
 import sqlalchemy as sa
 
 from ktoxz.config import get_settings
 from ktoxz.db import dispose_engine, session_scope
 from ktoxz.logging_setup import get_logger, setup_logging
-from ktoxz.models import JudgeJob, Problem, Submission, TestResult, Testcase, new_id, utcnow
+from ktoxz.models import JudgeJob, Problem, Submission, Testcase, TestResult, new_id, utcnow
 from ktoxz.services.judge_client import TestgenJudgeClient, get_judge_client
 
 log = get_logger("judge-worker")
@@ -56,7 +55,6 @@ async def claim_job(worker_id: str) -> JudgeJob | None:
 
 
 async def process_job(job: JudgeJob, worker_id: str, judge: TestgenJudgeClient) -> str:
-    settings = get_settings()
     async with session_scope() as db:
         r = await db.execute(
             sa.select(Submission, Problem)
@@ -110,7 +108,7 @@ async def process_job(job: JudgeJob, worker_id: str, judge: TestgenJudgeClient) 
             else:
                 submission.status = "RUNNING"
                 await db.flush()
-                for test, result in zip(tests, payload["results"]):
+                for test, result in zip(tests, payload["results"], strict=True):
                     if overall == "AC" and result["verdict"] != "AC":
                         overall = result["verdict"]
                     awarded = test.points if result["verdict"] == "AC" else 0

@@ -137,7 +137,7 @@ class HarnessService:
         history: list[dict],
         user_envelope: str,
         recursion_limit: int | None = None,
-    ) -> "HarnessEvent":
+    ) -> HarnessEvent:
         """Chạy một lượt agent; yield sự kiện đã chuẩn hóa.
 
         Loop detection: tool gọi lặp cùng tên+args 3 lần là agent kẹt — dừng

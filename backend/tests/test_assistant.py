@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 import pytest
 
@@ -121,7 +120,6 @@ async def test_sse_stream_and_resume(admin_client, fake_harness):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     raw = response.text
-    events = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: ")]
     types = []
     for line in raw.splitlines():
         if line.startswith("event: "):

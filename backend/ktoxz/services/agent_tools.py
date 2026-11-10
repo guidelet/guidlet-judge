@@ -16,7 +16,6 @@ import sqlalchemy as sa
 from ktoxz.config import get_settings
 from ktoxz.db import session_scope
 from ktoxz.logging_setup import get_logger
-from ktoxz.services.judge_client import JudgeUnavailable
 from ktoxz.services.testgen_client import get_testgen_client
 
 log = get_logger(__name__)
@@ -84,7 +83,7 @@ def build_tools() -> list[Any]:
         Args:
             limit: Số bài tối đa (1-50).
         """
-        scope = _get_scope()
+        _get_scope()
         try:
             async with session_scope() as db:
                 rows = (
@@ -116,7 +115,7 @@ def build_tools() -> list[Any]:
         Args:
             problem_id: Id bài toán (lấy từ list_problems).
         """
-        scope = _get_scope()
+        _get_scope()
         try:
             async with session_scope() as db:
                 row = (
@@ -170,7 +169,7 @@ def build_tools() -> list[Any]:
             query: Từ khóa tìm kiếm (tiếng Việt hoặc tiếng Anh).
             limit: Số kết quả tối đa (1-20).
         """
-        scope = _get_scope()
+        _get_scope()
         like = f"%{str(query).strip()[:120]}%"
         try:
             async with session_scope() as db:

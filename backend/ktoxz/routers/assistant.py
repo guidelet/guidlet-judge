@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktoxz.db import get_db
-from ktoxz.models import AssistantMessage, AssistantThread, Run, ToolRun, User, utcnow
+from ktoxz.models import AssistantMessage, AssistantThread, Run, ToolRun, User
 from ktoxz.serializers import message_dto, run_dto, thread_dto, tool_run_dto
 from ktoxz.services.auth_service import ApiError, require_csrf
 from ktoxz.services.run_service import (

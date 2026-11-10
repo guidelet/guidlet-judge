@@ -11,8 +11,8 @@ import contextlib
 import json
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
 
@@ -25,12 +25,11 @@ from ktoxz.models import (
     Run,
     RunEvent,
     ToolRun,
-    new_id,
     utcnow,
 )
 from ktoxz.services.agent_tools import RunScope
 from ktoxz.services.auth_service import ApiError
-from ktoxz.services.harness_service import HarnessEvent, get_harness_service
+from ktoxz.services.harness_service import get_harness_service
 
 log = get_logger(__name__)
 
@@ -308,7 +307,7 @@ class RunExecutor:
         try:
             await asyncio.wait_for(consume(), timeout=settings.run_timeout_seconds)
             status_final = "completed"
-        except asyncio.TimeoutError:
+        except TimeoutError:
             await harness.cancel(str(ctx.thread.id))
             status_final = "failed"
             err = f"Vượt thời gian tối đa ({settings.run_timeout_seconds}s) — đã dừng."
@@ -554,7 +553,7 @@ async def recover_stale_runs() -> None:
             sa.select(Run).where(
                 Run.status == "running",
                 Run.lease_expires_at.is_not(None),
-                Run.lease_expires_at < datetime.now(timezone.utc),
+                Run.lease_expires_at < datetime.now(UTC),
             )
         )
         stale = r.scalars().all()
@@ -591,7 +590,7 @@ async def sse_stream(run_id: str, after: int) -> AsyncIterator[str]:
     """SSE đọc từ event store bền vững; sống qua reconnect (Last-Event-ID)."""
     settings = get_settings()
     last = after
-    last_beat = datetime.now(timezone.utc)
+    last_beat = datetime.now(UTC)
     done = False
     while not done:
         async with session_scope() as db:
@@ -616,10 +615,10 @@ async def sse_stream(run_id: str, after: int) -> AsyncIterator[str]:
                 if st in TERMINAL_STATUS:
                     yield _sse_pack(last + 1, "run_failed", {"run_id": run_id, "error": "run_interrupted"})
                     return
-                if (datetime.now(timezone.utc) - last_beat).total_seconds() >= settings.sse_heartbeat_seconds:
+                if (datetime.now(UTC) - last_beat).total_seconds() >= settings.sse_heartbeat_seconds:
                     yield _sse_pack(last + 1, "heartbeat", {})
                     last += 1
-                    last_beat = datetime.now(timezone.utc)
+                    last_beat = datetime.now(UTC)
         if not done:
             await asyncio.sleep(settings.sse_poll_interval_ms / 1000.0)
 

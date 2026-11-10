@@ -120,7 +120,7 @@ class TestgenJudgeClient:
         results = payload.get("results")
         if not isinstance(results, list) or len(results) != len(tests):
             raise JudgeUnavailable("Testcase service trả thiếu kết quả per-test")
-        for row, test in zip(results, tests):
+        for row, test in zip(results, tests, strict=True):
             if (
                 not isinstance(row, dict)
                 or row.get("id") != test["id"]

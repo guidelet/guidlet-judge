@@ -10,8 +10,8 @@ from ktoxz.models import (
     Problem,
     Run,
     Submission,
-    TestResult,
     Testcase,
+    TestResult,
     ToolRun,
     User,
 )

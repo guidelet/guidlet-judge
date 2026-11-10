@@ -39,8 +39,7 @@ if ($Stop) {
 if (-not (Test-Path $PythonExe)) {
     Write-Host "Backend venv chua co — cai dependencies..."
     Push-Location $Backend
-    python -m venv .venv
-    & "$Backend\.venv\Scripts\python.exe" -m pip install --quiet -r requirements.txt
+    uv sync --locked --python 3.12
     Pop-Location
 }
 

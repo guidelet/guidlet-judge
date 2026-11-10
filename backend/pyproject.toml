@@ -1,0 +1,60 @@
+[project]
+name = "ktoxz"
+version = "2.0.0"
+description = "KtoxzJudge v2 backend: chấm bài, testgen proxy, harness assistant"
+requires-python = "==3.12.*"
+dependencies = [
+    "fastapi==0.162.0",
+    "uvicorn==0.54.0",
+    "sqlalchemy==2.1.6",
+    "asyncpg==0.32.0",
+    "pydantic==2.14.1",
+    "pydantic-settings==2.16.1",
+    "argon2-cffi==25.1.0",
+    "httpx==0.28.1",
+    "structlog==26.1.0",
+    "octop-harness==1.0.5",
+    "langchain-core==1.7.0",
+    "greenlet==3.5.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
+    "ruff",
+    "mypy",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "BLE"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI dùng Depends()/Query() làm giá trị mặc định: đó là cách khai báo DI của framework.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.File", "fastapi.Form", "fastapi.Body", "fastapi.Header", "fastapi.Cookie"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+packages = ["ktoxz"]
+
+[[tool.mypy.overrides]]
+module = ["octop_harness.*", "argon2.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "integration: cần dịch vụ thật (Ollama, testgen); không chạy trong CI mặc định",
+]
+addopts = "-m 'not integration'"
+filterwarnings = ["ignore::DeprecationWarning"]

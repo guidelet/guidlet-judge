@@ -56,3 +56,7 @@ web/node_modules/
 web/.next/
 data/
 *.log
+
+__pycache__/
+.venv/
+.chrome-diagram-export/

@@ -1,69 +1,81 @@
 # KtoxzJudge
 
-Website và backend platform độc lập. TestcaseGenerator là service bên ngoài,
-được nối bằng HTTP qua `TESTGEN_API_URL`; không cần Python, Docker hay đường dẫn
-source của TestcaseGenerator trên máy chạy website.
+## Mục đích repo
 
-- `/`: trang chủ và danh sách bài tập KtoxzJudge.
-- `/problems/[id]`: workspace giải bài.
-- `/admin/problems`: quản lý đề và testcase.
-- `/submissions`, `/queue`, `/account`, `/login`: các route KtoxzJudge.
-- `/chat`: AI Harness tạo statement, sinh testcase và chấm code.
+KtoxzJudge là nền tảng chấm bài lập trình gồm ba tiến trình:
 
-Platform chạy tại `:8080`, web tại `:3000`. TestcaseGenerator thường chạy tại
-`:8000`, có database, artifact và vòng đời riêng.
+- **Backend API** (`backend/`, FastAPI + Postgres, cổng mặc định 8084): đăng nhập, bài toán,
+  testcase, submission, hàng đợi, và trợ lý AI có tool read-only.
+- **Judge worker** (`python -m ktoxz.services.worker`): lấy job từ hàng đợi rồi chấm qua
+  TestcaseGenerator.
+- **Web** (`web/`, Next.js 15, cổng 3001).
 
-```powershell
-Copy-Item .env.example .env.local
-npm ci
-npm run services:dev
-# Terminal khác, cùng thư mục:
-npm run dev
-```
+KtoxzJudge không tự chạy code người dùng. Việc chấm luôn đi qua dịch vụ TestcaseGenerator
+(`/v1/judge/languages`, `/v1/judge/evaluate`) bằng HTTP, kèm header `X-API-Key`.
+Nếu dịch vụ chấm lỗi, submission nhận `IE` chứ không bị tính thành `WA` hay `AC`.
+Input và output của test ẩn không xuất hiện trong API công khai.
 
-Không đặt API key vào biến `NEXT_PUBLIC_*`: route proxy đọc `TESTGEN_API_KEY`
-ở server và không gửi secret xuống browser.
+## Cách chạy local
 
-Trong `.env.local`, đặt `TESTGEN_API_URL` và `TESTGEN_API_KEY` trùng cấu hình
-service TestcaseGenerator. `services:dev` và web cùng đọc file này.
-
-## Máy chấm và ranh giới code
-
-- View: `app/`, `features/`; trang chủ, admin, problem và bảng chấm được giữ lại.
-- Controller: `services/platform/server.mjs` xác thực và điều phối request.
-- Model/persistence: `services/shared/db.mjs` giữ account, problem và submission.
-- `services/judge/port.mjs`: abstract interface `languages()` và `evaluate()`.
-- `services/judge/http-adapter.mjs`: hiện thực interface bằng HTTP.
-- `services/judge/worker.mjs`: xử lý queue và lưu verdict, không biên dịch source.
-
-API liên kết:
-
-| API TestcaseGenerator | Vai trò |
-| --- | --- |
-| `GET /v1/judge/languages` | Danh sách runtime do TestcaseGenerator quản lý |
-| `POST /v1/judge/evaluate` | Chấm source và testcases, `mode: ONLINE_JUDGE` |
-| `/v1/chats`, `/v1/generation-jobs`, `/v1/submissions` | AI harness và suite được chứng nhận |
-
-Mọi API gửi header `X-API-Key` từ server. Ngôn ngữ dùng runtime ID từ catalog,
-ví dụ `c`, `cpp20`, `cpp17`, `java`, `python3`. C/C++ compile với
-`-DONLINE_JUDGE`; container có `ONLINE_JUDGE=1`. Website không sở hữu bảng lệnh
-compile/run. `allowedLanguages` rỗng có nghĩa là cho phép mọi runtime từ service;
-các bài cũ vẫn giữ giới hạn ngôn ngữ đã thiết lập.
-
-Nếu service chấm lỗi, submission nhận `IE`, không bị tính thành `WA`/`AC`.
-Nếu service bận, API trả `503` để lượt chấm có thể được retry. Input/output của
-test ẩn không nằm trong API kết quả public.
-
-## Kiểm thử
+Cần có Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22 và Docker.
 
 ```powershell
-npm test
-npm run test:services
+Copy-Item .env.example .env   # rồi điền đủ các biến bắt buộc
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-ktoxzjudge.ps1
 ```
 
-Các contract test dùng fake judge/HTTP để chạy độc lập với Docker. Để kiểm tra
-thực tế, khởi động TestcaseGenerator và submit bài mẫu `tong-hai-so`.
+Script này khởi động Postgres (`infra/docker-compose.yml`), backend, judge worker và web, rồi đợi
+`/api/ready`. Dừng bằng tham số `-Stop`.
 
-`npm run import:testgen -- --source <folder>` là công cụ import snapshot thủ công,
-không phải phụ thuộc runtime giữa hai repo. Dữ liệu SQLite, log và file build
-không được commit. Git đã được khởi tạo; remote sẽ được đặt khi có URL repo mới.
+Nếu muốn chạy từng phần riêng:
+
+```powershell
+docker compose -f infra/docker-compose.yml up -d
+cd backend; uv sync --locked --python 3.12
+uv run uvicorn ktoxz.main:app --host 127.0.0.1 --port 8084
+uv run python -m ktoxz.services.worker      # terminal khác
+cd ..\web; npm ci; npm run dev                # terminal khác
+```
+
+Mọi cấu hình nằm trong biến môi trường `KTOXZ_*`. Xem mô tả từng biến ở `.env.example`.
+Thiếu biến bắt buộc thì backend dừng ngay khi khởi động.
+
+## Cách chạy test
+
+```powershell
+docker compose -f infra/docker-compose.yml up -d   # test tích hợp dùng DB ktoxzjudge_test
+cd backend
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest -q
+cd ..\web; npm run typecheck
+```
+
+- `tests/domain`, `tests/adapters`, `tests/services`: test đơn vị, không cần DB, mạng hay đồng hồ thật.
+- Các file `tests/test_*.py` khác: test tích hợp qua API, dùng Postgres thật và fake judge/agent.
+- Test cần Ollama hoặc TestcaseGenerator thật thì gắn `@pytest.mark.integration`. Mặc định các test
+  này không chạy, kể cả trong CI.
+
+CI (`.github/workflows/ci.yml`) chạy đủ các bước trên cho mỗi PR.
+
+## Cấu trúc và quy ước
+
+```
+backend/ktoxz/
+  domain/      logic thuần: chấm điểm, vòng đời job, tiêu đề, phạm vi quyền
+  ports.py     giao diện: JudgeGateway, TestgenGateway, ChatModel, AgentRuntime, Clock
+  adapters/    Postgres, HTTP TestcaseGenerator, Ollama, Octop harness, đồng hồ
+  services/    use case: auth, run assistant, event store/SSE, tool của agent, judge worker
+  routers/     HTTP API (FastAPI)
+  container.py composition root: dựng mọi phụ thuộc cho API và worker
+  errors.py    cây exception KtoxzError
+backend/tests/ phản chiếu cấu trúc của ktoxz/
+web/           Next.js (app/, features/, shared/)
+```
+
+- Quy tắc chung của org: [docs/QUY-TAC-CODE.md](docs/QUY-TAC-CODE.md).
+- Quy ước riêng và ngoại lệ của repo: [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
+- Kiến trúc, chiều phụ thuộc, điểm mở rộng: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- Kế hoạch refactor và các điểm chờ quyết định: [docs/REFACTOR-PLAN.md](docs/REFACTOR-PLAN.md).
+- Việc còn để lại: [FOLLOWUPS.md](FOLLOWUPS.md).

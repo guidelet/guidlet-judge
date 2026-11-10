@@ -2,7 +2,18 @@
 
 Ngày lập: 11/11/2026. Căn cứ: `QUY-TAC-CODE.md` v1.0, mục 1 (repo `guidlet-judge`, Khôi quyết định phạm vi) và mục 2 (R1–R7).
 
-Đây là danh sách đề xuất của bước **R-a**. Chưa sửa code. Theo R3, cần chủ repo duyệt trước khi sang R-b.
+Đây là danh sách đề xuất của bước **R-a**. Theo R3, chủ repo cần duyệt trước khi sang R-b.
+
+## Trạng thái (11/11/2026, nhánh `code-standards-refactor`)
+
+| Bước | Trạng thái |
+|---|---|
+| R-b: pyproject, uv.lock, CI, ruff format/check, mypy --strict | Xong |
+| R-c: errors, ports/adapters, container DI, bỏ global, Template Method, tách run_service | Xong |
+| R-c: test đơn vị không cần DB cho code mới | Xong |
+| R-d: README, ARCHITECTURE, CONVENTIONS, .env.example | Xong |
+| Các mục ở phần 3 (Alembic, `src/`, trường X1, lint web) | Chờ quyết định; đã ghi ở `docs/CONVENTIONS.md` (Ngoại lệ) và `FOLLOWUPS.md` |
+| Lỗi tìm thấy khi refactor | Hai lỗi, mỗi lỗi một commit `fix` riêng kèm test tái hiện: PATCH `allowedLanguages` trả 500; tool `get_problem` không trả đề bài |
 
 ## 0. Điều kiện trước khi bắt đầu
 

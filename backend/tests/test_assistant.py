@@ -269,3 +269,19 @@ async def test_get_problem_hides_hidden_tests(client, app):
     assert "1 2" not in out  # input ẩn không bao giờ xuất hiện
     assert "Tổng hai số" in out
     assert "input ẩn không hiển thị" in out
+
+
+async def test_get_problem_includes_statement(client, app):
+    """Tái hiện lỗi: thiếu tiền tố f nên đề bài hiện thành chữ '{row[2]}'."""
+    from ktoxz.services.agent_tools import current_scope
+
+    tools = {t.name: t for t in app.state.container.agent_tools}
+    problems = (await client.get("/api/v1/problems")).json()["problems"]
+    pid = next(p["id"] for p in problems if p["slug"] == "tong-hai-so")
+    token = current_scope.set(RunScope(run_id="run_t", user_id="usr_t", thread_id="thd_t", is_admin=False))
+    try:
+        out = await tools["get_problem"].coroutine(problem_id=pid)
+    finally:
+        current_scope.reset(token)
+    assert "{row[2]}" not in out
+    assert "Hãy in ra tổng a + b" in out

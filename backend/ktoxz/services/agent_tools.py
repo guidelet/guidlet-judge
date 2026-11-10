@@ -138,7 +138,7 @@ def build_tools(database: Database, testgen: TestgenGateway, max_output_chars: i
         head = (
             f"id={row[0]} | {row[1]}\nGiới hạn: {row[3]}ms, {row[4]}MB, checker={row[5]}, "
             f"ngôn ngữ={row[6]} | {int(total[0])} test (tổng {int(total[1])} điểm; "
-            "input ẩn không hiển thị)\n\n--- Đề bài ---\n{row[2]}"
+            f"input ẩn không hiển thị)\n\n--- Đề bài ---\n{row[2]}"
         )
         if samples:
             sample_text = "\n\n".join(

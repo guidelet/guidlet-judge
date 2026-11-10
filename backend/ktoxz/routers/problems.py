@@ -173,7 +173,7 @@ async def update_problem(
             raise ApiError("VALIDATION_ERROR", "checkerType phải là exact hoặc token", 400)
         problem.checker_type = body.checkerType
     if body.allowedLanguages is not None:
-        problem.allowed_languages = body.allowed_languages
+        problem.allowed_languages = body.allowedLanguages
     problem.updated_at = utcnow()
     await db.commit()
     return {"problem": problem_dto(problem)}

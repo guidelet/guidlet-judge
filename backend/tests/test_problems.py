@@ -132,3 +132,15 @@ async def test_bulk_zip_requires_full_pairs(admin_client):
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "INCOMPLETE_TEST_PAIR"
+
+
+async def test_patch_allowed_languages(admin_client):
+    """Tái hiện lỗi: PATCH allowedLanguages đọc nhầm thuộc tính allowed_languages → 500."""
+    pid = await _create_problem(admin_client)
+    response = await admin_client.patch(
+        f"/api/v1/problems/{pid}",
+        json={"allowedLanguages": ["python3", "cpp17"]},
+        headers=csrf_headers(admin_client),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["problem"]["allowedLanguages"] == ["python3", "cpp17"]

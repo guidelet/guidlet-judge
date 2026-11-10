@@ -12,6 +12,12 @@ os.environ.setdefault(
     "postgresql+asyncpg://ktoxzjudge:ktoxzjudge@localhost:5433/ktoxzjudge_test",
 )
 os.environ.setdefault("KTOXZ_ADMIN_USERNAME", "admin")
+# Giá trị chỉ dùng cho test: dịch vụ ngoài luôn được thay bằng fake, không gọi thật (T3).
+os.environ.setdefault("KTOXZ_API_HOST", "127.0.0.1")
+os.environ.setdefault("KTOXZ_WEB_ORIGIN", "http://test")
+os.environ.setdefault("KTOXZ_OLLAMA_BASE_URL", "http://ollama.invalid")
+os.environ.setdefault("KTOXZ_CHAT_MODEL", "test-model")
+os.environ.setdefault("KTOXZ_TESTGEN_API_URL", "http://testgen.invalid")
 os.environ.setdefault("KTOXZ_ADMIN_PASSWORD", "admin123!")
 
 import pytest
@@ -31,7 +37,7 @@ def event_loop_policy():
     return asyncio.get_event_loop_policy()
 
 
-@pytest_asyncio.fixture(autouse=True)
+@pytest_asyncio.fixture
 async def clean_db():
     """Schema sạch cho mỗi test — dữ liệu test không bao giờ đụng DB dev.
 
@@ -49,7 +55,7 @@ async def clean_db():
 
 
 @pytest_asyncio.fixture
-async def app():
+async def app(clean_db):
     from ktoxz.main import create_app
     from ktoxz.seed import run_seed
 

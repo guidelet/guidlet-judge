@@ -13,29 +13,37 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
+    """Cấu hình đọc từ biến môi trường `KTOXZ_*` (hoặc `.env`), kiểm khi khởi động (C1).
+
+    Thiếu biến bắt buộc thì `ValidationError` và tiến trình dừng, không chạy với giá trị ngầm.
+    """
+
     model_config = SettingsConfigDict(
         env_prefix="KTOXZ_",
         env_file=(REPO_ROOT / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        # dòng "KEY=" bỏ trống trong .env coi như chưa đặt: biến bắt buộc báo thiếu, biến tùy chọn lấy mặc định
+        env_ignore_empty=True,
     )
 
     # --- Ứng dụng ---
     app_env: str = "development"
-    api_host: str = "127.0.0.1"
+    # Chỉ nghe localhost/Tailscale (V5): giá trị bắt buộc khai báo, không ngầm định.
+    api_host: str
     api_port: int = 8084
-    web_origin: str = "http://localhost:3001,http://127.0.0.1:3001"
+    web_origin: str
     data_dir: str = str(REPO_ROOT / "data")
     admin_username: str = "admin"
-    admin_password: str = "admin123!"
+    admin_password: str
 
-    # --- Cơ sở dữ liệu (Postgres riêng, cổng 5433 — không đụng KAgent) ---
-    database_url: str = "postgresql+asyncpg://ktoxzjudge:ktoxzjudge@localhost:5433/ktoxzjudge"
+    # --- Cơ sở dữ liệu (Postgres riêng) ---
+    database_url: str
 
     # --- Dịch vụ ngoài ---
-    ollama_base_url: str = "http://localhost:11434"
-    chat_model: str = "gemma4:31b-cloud"
-    testgen_api_url: str = "http://127.0.0.1:8000"
+    ollama_base_url: str
+    chat_model: str
+    testgen_api_url: str
     testgen_api_key: str = ""
 
     # --- Giới hạn chấm bài ---

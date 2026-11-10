@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import httpx
 
 from ktoxz.adapters.http_retry import with_retries
@@ -38,7 +36,7 @@ class TestgenClient:
             headers["X-API-Key"] = self.api_key
         return headers
 
-    async def _get(self, path: str) -> Any:
+    async def _get(self, path: str) -> object:
         url = f"{self.base_url}{path}"
 
         async def send() -> httpx.Response:

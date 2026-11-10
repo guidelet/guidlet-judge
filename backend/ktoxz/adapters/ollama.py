@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import random
-from typing import Any
 
 import httpx
 
 from ktoxz.errors import ModelProviderError
 from ktoxz.logging_setup import get_logger
+from ktoxz.ports import JsonDict
 
 log = get_logger(__name__)
 
@@ -48,7 +48,7 @@ class OllamaProvider:
         Raises:
             ModelProviderError: model không tồn tại, phản hồi rỗng/hỏng, hoặc hết lượt thử.
         """
-        payload: dict[str, Any] = {
+        payload: JsonDict = {
             "model": self.chat_model,
             "messages": messages,
             "stream": False,

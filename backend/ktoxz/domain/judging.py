@@ -44,6 +44,7 @@ PREVIEW_CHARS = 2048
 COMPILE_OUTPUT_CHARS = 8192
 
 
+# Any: payload JSON của runner, đã được adapter testgen_judge kiểm cấu trúc trước khi tới đây.
 def score_submission(tests: Sequence[TestSpec], payload: Mapping[str, Any]) -> JudgeOutcome:
     """Tính verdict và điểm từ payload chấm đã được adapter kiểm cấu trúc.
 

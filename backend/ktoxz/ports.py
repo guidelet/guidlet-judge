@@ -13,6 +13,7 @@ from typing import Any, Protocol
 
 from ktoxz.domain.scope import RunScope
 
+# Any: giá trị JSON tùy ý từ dịch vụ ngoài hoặc cột JSON; nơi đọc tự kiểm cấu trúc.
 JsonDict = dict[str, Any]
 """Payload JSON từ dịch vụ ngoài; được kiểm cấu trúc tại adapter trước khi dùng."""
 

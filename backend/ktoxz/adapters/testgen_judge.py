@@ -7,7 +7,7 @@ Không tự viết sandbox: chấm bài luôn đi qua dịch vụ testgen
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import cast
 
 import httpx
 
@@ -50,7 +50,7 @@ class TestgenJudgeClient:
             headers["X-API-Key"] = self.api_key
         return headers
 
-    async def _request(self, path: str, body: JsonDict | None, timeout: float, attempts: int) -> Any:
+    async def _request(self, path: str, body: JsonDict | None, timeout: float, attempts: int) -> object:
         url = f"{self.base_url}{path}"
 
         async def send() -> httpx.Response:
@@ -65,7 +65,8 @@ class TestgenJudgeClient:
         if response.status_code >= 400:
             raise JudgeUnavailable(f"Testcase service {response.status_code}: {response.text[:256]}")
         try:
-            return response.json()
+            data: object = response.json()
+            return data
         except ValueError as e:
             raise JudgeUnavailable("Testcase service trả JSON không hợp lệ") from e
 
@@ -85,8 +86,7 @@ class TestgenJudgeClient:
             for row in rows
         ):
             raise JudgeUnavailable("Catalog ngôn ngữ của Testcase service không hợp lệ")
-        validated: list[dict[str, str]] = rows
-        return validated
+        return cast(list[dict[str, str]], rows)
 
     async def evaluate(
         self,
@@ -125,7 +125,7 @@ class TestgenJudgeClient:
         return self._validate(payload, tests)
 
     @staticmethod
-    def _validate(payload: Any, tests: Sequence[JudgeTest]) -> JsonDict:
+    def _validate(payload: object, tests: Sequence[JudgeTest]) -> JsonDict:
         if not isinstance(payload, dict) or payload.get("mode") != "ONLINE_JUDGE":
             raise JudgeUnavailable("Kết quả Testcase service thiếu mode ONLINE_JUDGE")
         if isinstance(payload.get("compileError"), str):

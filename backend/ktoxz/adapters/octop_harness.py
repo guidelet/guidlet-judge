@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from langchain_core.tools import BaseTool
 from octop_harness import ChatRequest, HarnessAgent, HarnessAgentConfig, ModelConfig, ProviderConfig
 
 from ktoxz.domain.scope import RunScope
@@ -65,7 +66,7 @@ class HarnessService:
         tools: Tool LangChain đã gắn phụ thuộc (xem `agent_tools.build_tools`).
     """
 
-    def __init__(self, settings: HarnessSettings, tools: Sequence[Any]) -> None:
+    def __init__(self, settings: HarnessSettings, tools: Sequence[BaseTool]) -> None:
         self._settings = settings
         self._tools = list(tools)
         self._agent: HarnessAgent | None = None
@@ -201,6 +202,7 @@ class HarnessService:
             current_scope.reset(token)
 
 
+# Any: octop_harness không công bố kiểu cho chunk stream; chỉ đọc qua .get() có mặc định.
 def map_chunk(chunk: Mapping[str, Any], seen: set[str]) -> AgentEvent | None:
     """Đổi chunk của octop sang `AgentEvent`; bỏ chunk tool_call trùng id."""
     t = chunk.get("type")

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
 
 from ktoxz.models import (
     AssistantMessage,
@@ -16,14 +15,15 @@ from ktoxz.models import (
     ToolRun,
     User,
 )
+from ktoxz.ports import JsonDict
 
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def user_dto(user: User, *, submission_count: int | None = None) -> dict[str, Any]:
-    out: dict[str, Any] = {
+def user_dto(user: User, *, submission_count: int | None = None) -> JsonDict:
+    out: JsonDict = {
         "id": user.id,
         "username": user.username,
         "role": user.role,
@@ -42,9 +42,9 @@ def problem_dto(
     *,
     test_count: int | None = None,
     total_points: int | None = None,
-    samples: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    out: dict[str, Any] = {
+    samples: list[JsonDict] | None = None,
+) -> JsonDict:
+    out: JsonDict = {
         "id": problem.id,
         "slug": problem.slug,
         "title": problem.title,
@@ -66,7 +66,7 @@ def problem_dto(
     return out
 
 
-def testcase_dto(testcase: Testcase) -> dict[str, Any]:
+def testcase_dto(testcase: Testcase) -> JsonDict:
     return {
         "id": testcase.id,
         "ordinal": testcase.ordinal,
@@ -84,8 +84,8 @@ def submission_dto(
     problem_title: str | None = None,
     username: str | None = None,
     include_source: bool = False,
-) -> dict[str, Any]:
-    out: dict[str, Any] = {
+) -> JsonDict:
+    out: JsonDict = {
         "id": submission.id,
         "problemId": submission.problem_id,
         "problemTitle": problem_title or None,
@@ -116,7 +116,7 @@ def submission_dto(
     return out
 
 
-def thread_dto(thread: AssistantThread) -> dict[str, Any]:
+def thread_dto(thread: AssistantThread) -> JsonDict:
     return {
         "id": thread.id,
         "title": thread.title,
@@ -126,7 +126,7 @@ def thread_dto(thread: AssistantThread) -> dict[str, Any]:
     }
 
 
-def message_dto(message: AssistantMessage) -> dict[str, Any]:
+def message_dto(message: AssistantMessage) -> JsonDict:
     return {
         "id": message.id,
         "threadId": message.thread_id,
@@ -139,7 +139,7 @@ def message_dto(message: AssistantMessage) -> dict[str, Any]:
     }
 
 
-def run_dto(run: Run) -> dict[str, Any]:
+def run_dto(run: Run) -> JsonDict:
     return {
         "id": run.id,
         "threadId": run.thread_id,
@@ -152,7 +152,7 @@ def run_dto(run: Run) -> dict[str, Any]:
     }
 
 
-def tool_run_dto(tool_run: ToolRun) -> dict[str, Any]:
+def tool_run_dto(tool_run: ToolRun) -> JsonDict:
     return {
         "id": tool_run.id,
         "runId": tool_run.run_id,

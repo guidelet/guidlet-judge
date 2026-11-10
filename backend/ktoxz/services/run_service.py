@@ -431,6 +431,7 @@ class RunExecutor:
     def is_cancel_requested(self, run_id: str) -> bool:
         return run_id in self._cancel_flags
 
+    # Any: tham số yield/send của coroutine không dùng tới, chỉ cần kết quả None.
     def spawn_background(self, coro: Coroutine[Any, Any, None]) -> None:
         """Chạy việc phụ (đặt tiêu đề) mà không chặn run; giữ tham chiếu để task không bị GC."""
         task = asyncio.create_task(coro)

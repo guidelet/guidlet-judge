@@ -7,7 +7,8 @@ API dựng `AppContainer` trong `create_app` và gắn vào `app.state`; worker 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+
+from langchain_core.tools import BaseTool
 
 from ktoxz.adapters.clock import SystemClock
 from ktoxz.adapters.database import Database
@@ -47,7 +48,7 @@ class AppContainer:
     harness: HarnessService
     executor: RunExecutor
     login_limiter: LoginRateLimiter
-    agent_tools: list[Any] = field(default_factory=list)
+    agent_tools: list[BaseTool] = field(default_factory=list)
 
     async def aclose(self) -> None:
         await self.executor.shutdown()

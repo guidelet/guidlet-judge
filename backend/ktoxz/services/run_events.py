@@ -12,7 +12,6 @@ import secrets
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -142,5 +141,5 @@ async def sse_stream(
             await asyncio.sleep(settings.poll_interval_ms / 1000.0)
 
 
-def sse_pack(seq: int, event_type: str, payload: dict[str, Any]) -> str:
+def sse_pack(seq: int, event_type: str, payload: JsonDict) -> str:
     return f"id: {seq}\nevent: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"

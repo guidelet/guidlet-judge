@@ -16,6 +16,7 @@ from ktoxz.deps import get_db
 from ktoxz.errors import ApiError
 from ktoxz.logging_setup import get_logger
 from ktoxz.models import Problem, Testcase, User, new_id, utcnow
+from ktoxz.ports import JsonDict
 from ktoxz.serializers import problem_dto, testcase_dto
 from ktoxz.services.auth_service import require_admin
 
@@ -40,9 +41,9 @@ def _require_str(value: object, field: str, max_len: int = 100_000) -> str:
 
 
 def _positive_int(value: object, fallback: int, mn: int, mx: int, field: str) -> int:
-    parsed = fallback if value is None else value
+    raw = fallback if value is None else value
     try:
-        parsed = int(parsed)
+        parsed: int = int(raw)  # type: ignore[call-overload]  # value đến từ JSON, int() tự ném TypeError/ValueError nếu sai kiểu
     except (TypeError, ValueError):
         raise ApiError("VALIDATION_ERROR", f"{field} phải từ {mn} đến {mx}", 400) from None
     if parsed < mn or parsed > mx:
@@ -100,7 +101,7 @@ class TestcasePatch(BaseModel):
 
 
 @router.get("")
-async def list_problems(db: AsyncSession = Depends(get_db)):
+async def list_problems(db: AsyncSession = Depends(get_db)) -> JsonDict:
     r = await db.execute(
         select(Problem, func.count(Testcase.id), func.coalesce(func.sum(Testcase.points), 0))
         .outerjoin(Testcase, Testcase.problem_id == Problem.id)
@@ -120,7 +121,7 @@ async def create_problem(
     body: ProblemBody,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     problem = Problem(
         id=new_id("prb"),
         title=_require_str(body.title, "title", 200),
@@ -137,7 +138,7 @@ async def create_problem(
 
 
 @router.get("/{problem_id}")
-async def get_problem_detail(problem_id: str, db: AsyncSession = Depends(get_db)):
+async def get_problem_detail(problem_id: str, db: AsyncSession = Depends(get_db)) -> JsonDict:
     problem = await get_problem(db, problem_id)
     if problem is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy bài toán", 404)
@@ -157,7 +158,7 @@ async def update_problem(
     body: ProblemPatch,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     problem = await get_problem(db, problem_id)
     if problem is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy bài toán", 404)
@@ -185,7 +186,7 @@ async def delete_problem(
     problem_id: str,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     problem = await get_problem(db, problem_id)
     if problem is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy bài toán", 404)
@@ -200,7 +201,7 @@ async def list_testcases(
     problem_id: str,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     problem = await get_problem(db, problem_id)
     if problem is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy bài toán", 404)
@@ -214,7 +215,7 @@ async def create_testcase(
     body: TestcaseBody,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     problem = await get_problem(db, problem_id)
     if problem is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy bài toán", 404)
@@ -293,7 +294,7 @@ async def bulk_import_testcases(
     request: Request,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     problem = await get_problem(db, problem_id)
     if problem is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy bài toán", 404)
@@ -332,7 +333,7 @@ async def update_testcase(
     body: TestcasePatch,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     r = await db.execute(select(Testcase).where(Testcase.id == testcase_id))
     testcase = r.scalar_one_or_none()
     if testcase is None:
@@ -362,7 +363,7 @@ async def delete_testcase(
     testcase_id: str,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     r = await db.execute(select(Testcase).where(Testcase.id == testcase_id))
     testcase = r.scalar_one_or_none()
     if testcase is None:

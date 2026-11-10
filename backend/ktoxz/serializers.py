@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from ktoxz.models import (
@@ -17,7 +18,7 @@ from ktoxz.models import (
 )
 
 
-def _iso(value) -> str | None:
+def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
@@ -41,7 +42,7 @@ def problem_dto(
     *,
     test_count: int | None = None,
     total_points: int | None = None,
-    samples: list[dict] | None = None,
+    samples: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": problem.id,

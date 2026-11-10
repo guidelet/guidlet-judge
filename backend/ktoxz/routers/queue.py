@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktoxz.deps import get_db
 from ktoxz.models import Problem, Submission, TestResult, User
+from ktoxz.ports import JsonDict
 from ktoxz.serializers import submission_dto
 from ktoxz.services.auth_service import require_user
 
@@ -20,7 +21,7 @@ IN_FLIGHT = ("QUEUED", "COMPILING", "RUNNING")
 async def queue_status(
     user: User = Depends(require_user),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     query = (
         select(Submission, Problem.title, User.username)
         .join(Problem, Problem.id == Submission.problem_id)

@@ -132,7 +132,7 @@ def build_tools(database: Database, testgen: TestgenGateway, max_output_chars: i
                         ),
                         {"pid": row[0]},
                     )
-                ).fetchone()
+                ).one()  # COUNT luôn trả đúng một dòng
         except (SQLAlchemyError, ValueError, TypeError) as e:
             return _tool_error("get_problem", e)
         head = (
@@ -187,7 +187,7 @@ def build_tools(database: Database, testgen: TestgenGateway, max_output_chars: i
         try:
             async with session_scope() as db:
                 if scope.is_admin:
-                    params: dict = {"lim": max(1, min(int(limit or 20), 50))}
+                    params: dict[str, object] = {"lim": max(1, min(int(limit or 20), 50))}
                     filter_sql = ""
                     if username:
                         filter_sql = "AND u.username ILIKE :uname"
@@ -230,7 +230,7 @@ def build_tools(database: Database, testgen: TestgenGateway, max_output_chars: i
         try:
             async with session_scope() as db:
                 guard = "" if scope.is_admin else "AND s.user_id = :uid"
-                params: dict = {"sid": sid}
+                params: dict[str, object] = {"sid": sid}
                 if not scope.is_admin:
                     params["uid"] = scope.user_id
                 head = (

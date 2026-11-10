@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ktoxz.deps import get_container, get_db
 from ktoxz.errors import ApiError
 from ktoxz.models import AssistantMessage, AssistantThread, Run, ToolRun, User
+from ktoxz.ports import JsonDict
 from ktoxz.serializers import message_dto, run_dto, thread_dto, tool_run_dto
 from ktoxz.services.auth_service import require_csrf
 from ktoxz.services.run_service import RunExecutor, create_user_message_run
@@ -56,7 +57,7 @@ class SendMessageBody(BaseModel):
 async def list_threads(
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     r = await db.execute(
         select(AssistantThread)
         .where(AssistantThread.user_id == user.id)
@@ -71,7 +72,7 @@ async def create_thread(
     body: CreateThreadBody,
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     thread = AssistantThread(
         user_id=user.id,
         title=(body.title or "").strip() or "Hội thoại mới",
@@ -86,7 +87,7 @@ async def get_thread_detail(
     thread_id: str,
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     thread = await _owned_thread(thread_id, user, db)
     r = await db.execute(
         select(AssistantMessage)
@@ -96,8 +97,8 @@ async def get_thread_detail(
     messages = [message_dto(m) for m in r.scalars().all()]
     active_run = None
     if thread.active_run_id:
-        r = await db.execute(select(Run).where(Run.id == thread.active_run_id))
-        run = r.scalar_one_or_none()
+        run_row = await db.execute(select(Run).where(Run.id == thread.active_run_id))
+        run = run_row.scalar_one_or_none()
         active_run = run_dto(run) if run else None
     return {"thread": thread_dto(thread), "messages": messages, "activeRun": active_run}
 
@@ -107,7 +108,7 @@ async def delete_thread(
     thread_id: str,
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     thread = await _owned_thread(thread_id, user, db)
     await db.delete(thread)
     await db.commit()
@@ -121,7 +122,7 @@ async def send_message(
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
     executor: RunExecutor = Depends(get_executor),
-):
+) -> JsonDict:
     thread = await _owned_thread(thread_id, user, db)
     message, run = await create_user_message_run(
         db,
@@ -140,17 +141,17 @@ async def get_run_detail(
     run_id: str,
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     run = await _owned_run(run_id, user, db)
     r = await db.execute(select(ToolRun).where(ToolRun.run_id == run.id).order_by(ToolRun.started_at))
     tools = [tool_run_dto(t) for t in r.scalars().all()]
-    r = await db.execute(
+    msg_row = await db.execute(
         select(AssistantMessage)
         .where(AssistantMessage.run_id == run.id, AssistantMessage.role == "assistant")
         .order_by(AssistantMessage.sequence.desc())
         .limit(1)
     )
-    am = r.scalar_one_or_none()
+    am = msg_row.scalar_one_or_none()
     return {
         "run": run_dto(run),
         "toolActivity": tools,
@@ -164,7 +165,7 @@ async def cancel_run(
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
     executor: RunExecutor = Depends(get_executor),
-):
+) -> JsonDict:
     run = await _owned_run(run_id, user, db)
     if run.status in ("completed", "failed", "cancelled"):
         return {"run": run_dto(run)}
@@ -182,7 +183,7 @@ async def run_events(
     user: User = Depends(require_csrf),
     db: AsyncSession = Depends(get_db),
     executor: RunExecutor = Depends(get_executor),
-):
+) -> StreamingResponse:
     """SSE từ event store; hỗ trợ Last-Event-ID / ?after."""
     await _owned_run(run_id, user, db)  # phân quyền
     last_event_id = request.headers.get("last-event-id")

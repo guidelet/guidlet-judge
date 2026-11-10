@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktoxz.deps import get_db
 from ktoxz.models import Problem, Submission, Testcase, User
+from ktoxz.ports import JsonDict
 from ktoxz.services.auth_service import require_admin
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -17,8 +18,8 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 async def stats(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
-    async def count(query) -> int:
+) -> JsonDict:
+    async def count(query: Select[int]) -> int:
         return int((await db.execute(query)).scalar_one())
 
     users_total = await count(select(func.count()).select_from(User))
@@ -41,7 +42,7 @@ async def stats(
         .group_by(Submission.verdict)
     )
     for verdict, n in r.fetchall():
-        verdicts[verdict] = int(n)
+        verdicts[str(verdict)] = int(n)
 
     return {
         "users": {"total": users_total, "active": users_active},

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ktoxz.deps import get_db
 from ktoxz.errors import ApiError
 from ktoxz.models import Session, Submission, User, new_id, utcnow
+from ktoxz.ports import JsonDict
 from ktoxz.security import hash_password
 from ktoxz.serializers import user_dto
 from ktoxz.services.auth_service import require_admin
@@ -54,7 +55,7 @@ class UpdateUserBody(BaseModel):
 async def list_users(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     r = await db.execute(
         select(User, func.count(Submission.id))
         .outerjoin(Submission, Submission.user_id == User.id)
@@ -69,7 +70,7 @@ async def create_user(
     body: CreateUserBody,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     username = _validate_username(body.username)
     _validate_password(body.password)
     role = "ADMIN" if body.role == "ADMIN" else "USER"
@@ -94,7 +95,7 @@ async def update_user(
     body: UpdateUserBody,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     r = await db.execute(select(User).where(User.id == user_id))
     user = r.scalar_one_or_none()
     if user is None:

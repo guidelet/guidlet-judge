@@ -85,12 +85,12 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise ApiError("unauthorized", "Chưa đăng nhập", 401)
-    r = await db.execute(select(Session).where(Session.token_hash == hash_token(token)))
-    sess = r.scalar_one_or_none()
+    sess_row = await db.execute(select(Session).where(Session.token_hash == hash_token(token)))
+    sess = sess_row.scalar_one_or_none()
     if sess is None or sess.expires_at < datetime.now(UTC):
         raise ApiError("unauthorized", "Phiên không hợp lệ hoặc đã hết hạn", 401)
-    r = await db.execute(select(User).where(User.id == sess.user_id))
-    user = r.scalar_one_or_none()
+    user_row = await db.execute(select(User).where(User.id == sess.user_id))
+    user = user_row.scalar_one_or_none()
     if user is None or not user.active:
         raise ApiError("unauthorized", "Người dùng không tồn tại hoặc bị khóa", 401)
     return user

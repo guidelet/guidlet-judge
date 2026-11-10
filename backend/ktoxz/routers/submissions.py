@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import Row, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ktoxz.container import AppContainer
@@ -21,6 +21,7 @@ from ktoxz.models import (
     new_id,
     utcnow,
 )
+from ktoxz.ports import JsonDict
 from ktoxz.routers.problems import get_problem
 from ktoxz.serializers import submission_dto
 from ktoxz.services.auth_service import require_admin, require_user
@@ -29,7 +30,7 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/submissions", tags=["submissions"])
 
 
-async def _load_row(db: AsyncSession, submission_id: str):
+async def _load_row(db: AsyncSession, submission_id: str) -> Row[Submission, str, str] | None:
     r = await db.execute(
         select(Submission, Problem.title, User.username)
         .join(Problem, Problem.id == Submission.problem_id)
@@ -46,7 +47,9 @@ async def _load_tests(db: AsyncSession, submission_id: str) -> list[TestResult]:
     return list(r.scalars().all())
 
 
-async def _submission_response(db: AsyncSession, submission_id: str, *, include_source: bool = False) -> dict:
+async def _submission_response(
+    db: AsyncSession, submission_id: str, *, include_source: bool = False
+) -> JsonDict:
     row = await _load_row(db, submission_id)
     if row is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy submission", 404)
@@ -73,7 +76,7 @@ async def create_submission(
     user: User = Depends(require_user),
     db: AsyncSession = Depends(get_db),
     container: AppContainer = Depends(get_container),
-):
+) -> JsonDict:
     settings = container.settings
     if len(body.source.encode("utf-8")) > settings.max_source_bytes:
         raise ApiError("VALIDATION_ERROR", "source vượt quá giới hạn", 400)
@@ -109,7 +112,7 @@ async def list_submissions(
     limit: int = Query(default=30, ge=1, le=100),
     user: User = Depends(require_user),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     query = (
         select(Submission, Problem.title, User.username)
         .join(Problem, Problem.id == Submission.problem_id)
@@ -131,7 +134,7 @@ async def get_submission_detail(
     submission_id: str,
     user: User = Depends(require_user),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     row = await _load_row(db, submission_id)
     if row is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy submission", 404)
@@ -146,7 +149,7 @@ async def rejudge_submission(
     submission_id: str,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-):
+) -> JsonDict:
     r = await db.execute(select(Submission).where(Submission.id == submission_id))
     submission = r.scalar_one_or_none()
     if submission is None:
@@ -157,8 +160,8 @@ async def rejudge_submission(
     submission.started_at = None
     submission.completed_at = None
     submission.score = 0
-    r = await db.execute(select(JudgeJob).where(JudgeJob.submission_id == submission.id))
-    job = r.scalar_one_or_none()
+    job_row = await db.execute(select(JudgeJob).where(JudgeJob.submission_id == submission.id))
+    job = job_row.scalar_one_or_none()
     if job is None:
         job = JudgeJob(id=new_id("job"), submission_id=submission.id)
         db.add(job)

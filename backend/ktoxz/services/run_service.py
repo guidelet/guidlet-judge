@@ -24,7 +24,7 @@ from ktoxz.domain.scope import RunScope
 from ktoxz.errors import ApiError
 from ktoxz.logging_setup import get_logger
 from ktoxz.models import AssistantMessage, AssistantThread, Run, User, utcnow
-from ktoxz.ports import AgentRuntime, ChatModel
+from ktoxz.ports import AgentRuntime, ChatModel, JsonDict
 from ktoxz.serializers import message_dto
 from ktoxz.services.run_events import (
     SseSettings,
@@ -361,8 +361,9 @@ class AssistantRun(JobLifecycle[RunContext, StreamResult]):
         async with self._db.session_scope() as db:
             await emit(db, self._run_id, "token_delta", {"text": text})
 
-    async def _record_tool_event(self, event_type: str, data: dict[str, str]) -> None:
+    async def _record_tool_event(self, event_type: str, data: JsonDict) -> None:
         started = event_type == "tool_started"
+        payload: dict[str, object]
         if started:
             payload = {
                 "tool_call_id": data.get("tool_call_id"),

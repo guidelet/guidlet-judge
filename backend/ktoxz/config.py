@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     judge_poll_ms: int = 500
 
     # --- Giới hạn harness assistant (F6) ---
-    max_tool_steps: int = 100          # recursion_limit
+    max_tool_steps: int = 100  # recursion_limit
     run_timeout_seconds: int = 600
     max_tool_output_chars: int = 6000
     sse_poll_interval_ms: int = 250

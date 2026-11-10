@@ -52,9 +52,7 @@ SYSTEM_PROMPT = (
 
 async def next_message_seq(db, thread_id: str) -> int:
     r = await db.execute(
-        sa.select(sa.func.max(AssistantMessage.sequence)).where(
-            AssistantMessage.thread_id == thread_id
-        )
+        sa.select(sa.func.max(AssistantMessage.sequence)).where(AssistantMessage.thread_id == thread_id)
     )
     return int(r.scalar_one() or 0) + 1
 
@@ -110,9 +108,8 @@ async def _gather_history(db, thread_id: str, limit: int = 8) -> list[dict]:
         .limit(limit * 2)
     )
     msgs = list(reversed(r.scalars().all()))
-    return [
-        {"role": m.role, "content": (m.content or "")[:4000]} for m in msgs
-    ]
+    return [{"role": m.role, "content": (m.content or "")[:4000]} for m in msgs]
+
 
 # ---------------------------------------------------------------------------
 # Executor: sở hữu task chạy trong tiến trình; một run active mỗi thread
@@ -134,9 +131,7 @@ class RunExecutor:
     def launch(self, run_id: str) -> None:
         if run_id in self._tasks and not self._tasks[run_id].done():
             return
-        self._tasks[run_id] = asyncio.create_task(
-            self._execute(run_id), name=f"run-{run_id}"
-        )
+        self._tasks[run_id] = asyncio.create_task(self._execute(run_id), name=f"run-{run_id}")
 
     async def request_cancel(self, run_id: str) -> None:
         self._cancel_flags[run_id] = True
@@ -164,9 +159,7 @@ class RunExecutor:
                 run = r.scalar_one_or_none()
                 if run is None or run.status == "cancelled":
                     return
-                r = await db.execute(
-                    sa.select(AssistantThread).where(AssistantThread.id == run.thread_id)
-                )
+                r = await db.execute(sa.select(AssistantThread).where(AssistantThread.id == run.thread_id))
                 thread = r.scalar_one()
                 # message assistant placeholder cho lượt này
                 r = await db.execute(
@@ -179,19 +172,20 @@ class RunExecutor:
                 if am is None:
                     seq = await next_message_seq(db, thread.id)
                     am = AssistantMessage(
-                        thread_id=thread.id, sequence=seq, role="assistant",
-                        content="", status="streaming", run_id=run.id,
+                        thread_id=thread.id,
+                        sequence=seq,
+                        role="assistant",
+                        content="",
+                        status="streaming",
+                        run_id=run.id,
                     )
                     db.add(am)
                     await db.flush()
                 run.status = "running"
                 run.started_at = utcnow()
-                run.lease_expires_at = utcnow() + timedelta(
-                    seconds=settings.run_lease_seconds
-                )
+                run.lease_expires_at = utcnow() + timedelta(seconds=settings.run_lease_seconds)
                 await db.flush()
-                await _emit(db, run.id, "run_started",
-                            {"run_id": run_id, "assistant_message_id": am.id})
+                await _emit(db, run.id, "run_started", {"run_id": run_id, "assistant_message_id": am.id})
                 await _emit(db, run.id, "status_changed", {"status": "running"})
                 ctx = _ExecContext(run=run, thread=thread, assistant_message=am)
 
@@ -231,9 +225,7 @@ class RunExecutor:
             ).fetchone()
             history = await _gather_history(db, ctx.thread.id, limit=6)
             # bỏ message user cuối (chính là input của lượt này) khỏi history
-            history = [
-                m for m in history if not (m["role"] == "user" and m["content"] == user_text)
-            ]
+            history = [m for m in history if not (m["role"] == "user" and m["content"] == user_text)]
 
         scope = RunScope(
             run_id=run_id,
@@ -242,8 +234,7 @@ class RunExecutor:
             is_admin=bool(owner and owner[0] == "ADMIN"),
         )
         user_envelope = (
-            f"{user_text}\n\n"
-            "(Gợi ý: dùng công cụ khi cần dữ liệu hệ thống; trả lời tự nhiên với người dùng.)"
+            f"{user_text}\n\n(Gợi ý: dùng công cụ khi cần dữ liệu hệ thống; trả lời tự nhiên với người dùng.)"
         )
 
         token_buf: list[str] = []
@@ -273,18 +264,30 @@ class RunExecutor:
                 elif ev.type == "tool_started":
                     async with session_scope() as db:
                         await _upsert_tool_run(db, run_id, ev.data, started=True)
-                        await _emit(db, run_id, "tool_started",
-                                    {"tool_call_id": ev.data.get("tool_call_id"),
-                                     "name": ev.data.get("name"),
-                                     "summary_args": (ev.data.get("args") or "")[:200]})
+                        await _emit(
+                            db,
+                            run_id,
+                            "tool_started",
+                            {
+                                "tool_call_id": ev.data.get("tool_call_id"),
+                                "name": ev.data.get("name"),
+                                "summary_args": (ev.data.get("args") or "")[:200],
+                            },
+                        )
                 elif ev.type == "tool_finished":
                     async with session_scope() as db:
                         await _upsert_tool_run(db, run_id, ev.data, started=False)
-                        await _emit(db, run_id, "tool_finished",
-                                    {"tool_call_id": ev.data.get("tool_call_id"),
-                                     "name": ev.data.get("name"),
-                                     "ok": True,
-                                     "summary": (ev.data.get("result") or "")[:300]})
+                        await _emit(
+                            db,
+                            run_id,
+                            "tool_finished",
+                            {
+                                "tool_call_id": ev.data.get("tool_call_id"),
+                                "name": ev.data.get("name"),
+                                "ok": True,
+                                "summary": (ev.data.get("result") or "")[:300],
+                            },
+                        )
                 elif ev.type == "usage":
                     usage_total["input_tokens"] += int(ev.data.get("input_tokens") or 0)
                     usage_total["output_tokens"] += int(ev.data.get("output_tokens") or 0)
@@ -295,7 +298,8 @@ class RunExecutor:
                             await db.execute(
                                 sa.text(
                                     "UPDATE runs SET lease_expires_at = now() + interval '"
-                                    + str(settings.run_lease_seconds) + " seconds' WHERE id = :rid"
+                                    + str(settings.run_lease_seconds)
+                                    + " seconds' WHERE id = :rid"
                                 ),
                                 {"rid": run_id},
                             )
@@ -340,11 +344,16 @@ class RunExecutor:
                 run.usage = usage_total
                 run.status = "completed"
                 run.finished_at = utcnow()
-                await _emit(db, run.id, "run_completed", {
-                    "run_id": run_id,
-                    "message": message_dto(am) if am else None,
-                    "usage": usage_total,
-                })
+                await _emit(
+                    db,
+                    run.id,
+                    "run_completed",
+                    {
+                        "run_id": run_id,
+                        "message": message_dto(am) if am else None,
+                        "usage": usage_total,
+                    },
+                )
                 asyncio.create_task(_autotitle_thread(str(run.thread_id)))
             elif status_final == "cancelled":
                 if am is not None:
@@ -360,8 +369,7 @@ class RunExecutor:
                 run.status = "failed"
                 run.error = err or "Run bị lỗi."
                 run.finished_at = utcnow()
-                await _emit(db, run.id, "run_failed",
-                            {"run_id": run_id, "error": run.error})
+                await _emit(db, run.id, "run_failed", {"run_id": run_id, "error": run.error})
             await _clear_thread_active(db, run)
 
     async def _flush_tokens(self, run_id: str, buf: list[str]) -> None:
@@ -372,6 +380,7 @@ class RunExecutor:
         async with session_scope() as db:
             await _emit(db, run_id, "token_delta", {"text": text})
 
+
 # ---------------------------------------------------------------------------
 # Helpers: event store, tool runs, finalize
 # ---------------------------------------------------------------------------
@@ -379,9 +388,7 @@ class RunExecutor:
 
 async def _emit(db, run_id: str, event_type: str, payload: dict) -> None:
     r = await db.execute(
-        sa.select(sa.func.coalesce(sa.func.max(RunEvent.sequence), 0)).where(
-            RunEvent.run_id == run_id
-        )
+        sa.select(sa.func.coalesce(sa.func.max(RunEvent.sequence), 0)).where(RunEvent.run_id == run_id)
     )
     seq = int(r.scalar_one()) + 1
     db.add(RunEvent(run_id=run_id, sequence=seq, type=event_type, payload=payload))
@@ -390,9 +397,7 @@ async def _emit(db, run_id: str, event_type: str, payload: dict) -> None:
 
 async def _upsert_tool_run(db, run_id: str, data: dict, *, started: bool) -> None:
     tcid = data.get("tool_call_id") or secrets.token_hex(8)
-    r = await db.execute(
-        sa.select(ToolRun).where(ToolRun.run_id == run_id, ToolRun.tool_call_id == tcid)
-    )
+    r = await db.execute(sa.select(ToolRun).where(ToolRun.run_id == run_id, ToolRun.tool_call_id == tcid))
     tr = r.scalar_one_or_none()
     if tr is None:
         tr = ToolRun(
@@ -411,9 +416,7 @@ async def _upsert_tool_run(db, run_id: str, data: dict, *, started: bool) -> Non
 
 
 async def _clear_thread_active(db, run: Run) -> None:
-    r = await db.execute(
-        sa.select(AssistantThread).where(AssistantThread.id == run.thread_id)
-    )
+    r = await db.execute(sa.select(AssistantThread).where(AssistantThread.id == run.thread_id))
     t = r.scalar_one_or_none()
     if t is not None and t.active_run_id == run.id:
         t.active_run_id = None
@@ -476,8 +479,7 @@ async def _generate_title(seed: str) -> str | None:
 
     try:
         raw = await get_model_provider().chat(
-            [{"role": "system", "content": _TITLE_SYSTEM},
-             {"role": "user", "content": seed}],
+            [{"role": "system", "content": _TITLE_SYSTEM}, {"role": "user", "content": seed}],
             temperature=0.3,
             max_tokens=48,
             json_mode=True,
@@ -504,9 +506,7 @@ async def _autotitle_thread(thread_id: str) -> None:
     """Fire-and-forget sau run_completed; không ghi đè tên user tự đặt."""
     try:
         async with session_scope() as db:
-            r = await db.execute(
-                sa.select(AssistantThread).where(AssistantThread.id == thread_id)
-            )
+            r = await db.execute(sa.select(AssistantThread).where(AssistantThread.id == thread_id))
             t = r.scalar_one_or_none()
             if t is None or (t.title or "").strip() != DEFAULT_THREAD_TITLE:
                 return
@@ -519,9 +519,7 @@ async def _autotitle_thread(thread_id: str) -> None:
                 return
             r2 = await db.execute(
                 sa.select(AssistantMessage)
-                .where(
-                    AssistantMessage.thread_id == t.id, AssistantMessage.role == "user"
-                )
+                .where(AssistantMessage.thread_id == t.id, AssistantMessage.role == "user")
                 .order_by(AssistantMessage.sequence)
                 .limit(1)
             )
@@ -534,9 +532,7 @@ async def _autotitle_thread(thread_id: str) -> None:
         if not title:
             return
         async with session_scope() as db:
-            r = await db.execute(
-                sa.select(AssistantThread).where(AssistantThread.id == thread_id)
-            )
+            r = await db.execute(sa.select(AssistantThread).where(AssistantThread.id == thread_id))
             t = r.scalar_one_or_none()
             if t is None or (t.title or "").strip() != DEFAULT_THREAD_TITLE:
                 return
@@ -566,12 +562,10 @@ async def recover_stale_runs() -> None:
             run.status = "failed"
             run.error = "Run bị gián đoạn do hệ thống khởi động lại."
             run.finished_at = utcnow()
-            await _emit(db, run.id, "run_failed",
-                        {"run_id": str(run.id), "error": run.error})
+            await _emit(db, run.id, "run_failed", {"run_id": str(run.id), "error": run.error})
             await db.execute(
                 sa.update(AssistantMessage)
-                .where(AssistantMessage.run_id == run.id,
-                       AssistantMessage.role == "assistant")
+                .where(AssistantMessage.run_id == run.id, AssistantMessage.role == "assistant")
                 .values(status="failed")
             )
             await _clear_thread_active(db, run)
@@ -620,8 +614,7 @@ async def sse_stream(run_id: str, after: int) -> AsyncIterator[str]:
                     yield _sse_pack(last + 1, "error", {"error": "run not found"})
                     return
                 if st in TERMINAL_STATUS:
-                    yield _sse_pack(last + 1, "run_failed",
-                                    {"run_id": run_id, "error": "run_interrupted"})
+                    yield _sse_pack(last + 1, "run_failed", {"run_id": run_id, "error": "run_interrupted"})
                     return
                 if (datetime.now(timezone.utc) - last_beat).total_seconds() >= settings.sse_heartbeat_seconds:
                     yield _sse_pack(last + 1, "heartbeat", {})
@@ -632,10 +625,4 @@ async def sse_stream(run_id: str, after: int) -> AsyncIterator[str]:
 
 
 def _sse_pack(seq: int, event_type: str, payload: dict) -> str:
-    return (
-        f"id: {seq}\nevent: {event_type}\n"
-        f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
-    )
-
-
-
+    return f"id: {seq}\nevent: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"

@@ -53,9 +53,7 @@ async def test_admin_crud_problem(admin_client):
     )
     assert response.status_code == 200
     assert response.json()["problem"]["title"] == "Đổi tiêu đề"
-    response = await admin_client.delete(
-        f"/api/v1/problems/{pid}", headers=csrf_headers(admin_client)
-    )
+    response = await admin_client.delete(f"/api/v1/problems/{pid}", headers=csrf_headers(admin_client))
     assert response.status_code == 200
     problems = (await admin_client.get("/api/v1/problems")).json()["problems"]
     assert all(p["id"] != pid for p in problems)
@@ -65,8 +63,7 @@ async def test_testcase_visibility_and_ordinal_conflict(admin_client):
     pid = await _create_problem(admin_client)
     response = await admin_client.post(
         f"/api/v1/problems/{pid}/testcases",
-        json={"ordinal": 1, "input": "1 2\n", "expectedOutput": "3\n",
-              "visibility": "sample", "points": 2},
+        json={"ordinal": 1, "input": "1 2\n", "expectedOutput": "3\n", "visibility": "sample", "points": 2},
         headers=csrf_headers(admin_client),
     )
     assert response.status_code == 201
@@ -103,9 +100,7 @@ async def test_bulk_zip_import(admin_client):
     )
     assert response.json() == {"imported": 2, "created": 1, "updated": 1}
 
-    testcases = (
-        await admin_client.get(f"/api/v1/problems/{pid}/testcases")
-    ).json()["testcases"]
+    testcases = (await admin_client.get(f"/api/v1/problems/{pid}/testcases")).json()["testcases"]
     by_ordinal = {t["ordinal"]: t for t in testcases}
     assert by_ordinal[1]["input"] == "9 9\n"
     assert len(testcases) == 3

@@ -1,6 +1,6 @@
 """Bảng dữ liệu KtoxzJudge v2 (Postgres).
 
- id dạng chuỗi có tiền tố (usr_/prb_/sub_/…) — giữ nguyên hợp đồng FE hiện có.
+id dạng chuỗi có tiền tố (usr_/prb_/sub_/…) — giữ nguyên hợp đồng FE hiện có.
 """
 
 from __future__ import annotations
@@ -96,9 +96,7 @@ class Testcase(Base):
     )
 
     id: Mapped[str] = mapped_column(String(48), primary_key=True, default=lambda: new_id("tst"))
-    problem_id: Mapped[str] = mapped_column(
-        ForeignKey("problems.id", ondelete="CASCADE"), nullable=False
-    )
+    problem_id: Mapped[str] = mapped_column(ForeignKey("problems.id", ondelete="CASCADE"), nullable=False)
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     input_text: Mapped[str] = mapped_column(Text, nullable=False)
     expected_output: Mapped[str] = mapped_column(Text, nullable=False)
@@ -186,16 +184,12 @@ class AssistantThread(Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False, default="Hội thoại mới")
     active_run_id: Mapped[str | None] = mapped_column(String(48), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class AssistantMessage(Base):
     __tablename__ = "assistant_messages"
-    __table_args__ = (
-        UniqueConstraint("thread_id", "sequence", name="uq_assistant_messages_thread_seq"),
-    )
+    __table_args__ = (UniqueConstraint("thread_id", "sequence", name="uq_assistant_messages_thread_seq"),)
 
     id: Mapped[str] = mapped_column(String(48), primary_key=True, default=lambda: new_id("msg"))
     thread_id: Mapped[str] = mapped_column(
@@ -229,14 +223,10 @@ class Run(Base):
 
 class RunEvent(Base):
     __tablename__ = "run_events"
-    __table_args__ = (
-        UniqueConstraint("run_id", "sequence", name="uq_run_events_run_seq"),
-    )
+    __table_args__ = (UniqueConstraint("run_id", "sequence", name="uq_run_events_run_seq"),)
 
     id: Mapped[str] = mapped_column(String(48), primary_key=True, default=lambda: new_id("rev"))
-    run_id: Mapped[str] = mapped_column(
-        ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True)
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     type: Mapped[str] = mapped_column(String(32), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
@@ -247,9 +237,7 @@ class ToolRun(Base):
     __tablename__ = "tool_runs"
 
     id: Mapped[str] = mapped_column(String(48), primary_key=True, default=lambda: new_id("tls"))
-    run_id: Mapped[str] = mapped_column(
-        ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True)
     tool_call_id: Mapped[str] = mapped_column(String(64), nullable=False)
     tool_name: Mapped[str] = mapped_column(String(64), nullable=False)
     args: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)

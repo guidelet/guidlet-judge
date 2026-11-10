@@ -65,9 +65,7 @@ async def client(app):
 
 
 async def login(client: AsyncClient, username: str, password: str):
-    response = await client.post(
-        "/api/v1/auth/login", json={"username": username, "password": password}
-    )
+    response = await client.post("/api/v1/auth/login", json={"username": username, "password": password})
     assert response.status_code == 200, response.text
     return response.json()["user"]
 

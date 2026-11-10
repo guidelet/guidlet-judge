@@ -68,9 +68,7 @@ async def process_job(job: JudgeJob, worker_id: str, judge: TestgenJudgeClient) 
             raise RuntimeError(f"Submission {job.submission_id} không tồn tại")
         submission, problem = row
         r = await db.execute(
-            sa.select(Testcase)
-            .where(Testcase.problem_id == problem.id)
-            .order_by(Testcase.ordinal)
+            sa.select(Testcase).where(Testcase.problem_id == problem.id).order_by(Testcase.ordinal)
         )
         tests = list(r.scalars().all())
         if not tests:
@@ -84,9 +82,7 @@ async def process_job(job: JudgeJob, worker_id: str, judge: TestgenJudgeClient) 
         submission.verdict = None
         submission.score = 0
         submission.max_score = max_score
-        await db.execute(
-            sa.delete(TestResult).where(TestResult.submission_id == submission.id)
-        )
+        await db.execute(sa.delete(TestResult).where(TestResult.submission_id == submission.id))
         await db.flush()
 
         heartbeat = asyncio.create_task(_heartbeat(job.id, worker_id))
@@ -226,9 +222,7 @@ async def main() -> None:
             worked = await process_next(worker_id, judge)
             if not worked:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(
-                        stop.wait(), timeout=settings.judge_poll_ms / 1000.0
-                    )
+                    await asyncio.wait_for(stop.wait(), timeout=settings.judge_poll_ms / 1000.0)
     finally:
         await judge.aclose()
         await dispose_engine()

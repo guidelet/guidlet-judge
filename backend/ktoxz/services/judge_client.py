@@ -60,9 +60,7 @@ class TestgenJudgeClient:
         except httpx.HTTPError as e:
             raise JudgeUnavailable(f"Không kết nối được TestcaseGenerator: {e}") from e
         if response.status_code >= 400:
-            raise JudgeUnavailable(
-                f"Testcase service {response.status_code}: {response.text[:256]}"
-            )
+            raise JudgeUnavailable(f"Testcase service {response.status_code}: {response.text[:256]}")
         try:
             return response.json()
         except ValueError as e:

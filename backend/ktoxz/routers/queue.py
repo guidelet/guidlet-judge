@@ -33,9 +33,7 @@ async def queue_status(
     out = []
     for submission, problem_title, username in (await db.execute(query)).fetchall():
         tests = await db.execute(
-            select(TestResult)
-            .where(TestResult.submission_id == submission.id)
-            .order_by(TestResult.ordinal)
+            select(TestResult).where(TestResult.submission_id == submission.id).order_by(TestResult.ordinal)
         )
         out.append(
             submission_dto(

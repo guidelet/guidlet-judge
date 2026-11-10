@@ -60,13 +60,23 @@ async def create_session(db: AsyncSession, user: User) -> tuple[str, str]:
 def set_session_cookies(response: Response, token: str, csrf: str) -> None:
     s = get_settings()
     response.set_cookie(
-        SESSION_COOKIE, token, max_age=s.session_ttl_hours * 3600, httponly=True,
-        samesite="lax", secure=s.is_production, path="/",
+        SESSION_COOKIE,
+        token,
+        max_age=s.session_ttl_hours * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=s.is_production,
+        path="/",
     )
     # Cookie CSRF cố tình để JS đọc được (double-submit).
     response.set_cookie(
-        CSRF_COOKIE, csrf, max_age=s.session_ttl_hours * 3600, httponly=False,
-        samesite="lax", secure=s.is_production, path="/",
+        CSRF_COOKIE,
+        csrf,
+        max_age=s.session_ttl_hours * 3600,
+        httponly=False,
+        samesite="lax",
+        secure=s.is_production,
+        path="/",
     )
 
 

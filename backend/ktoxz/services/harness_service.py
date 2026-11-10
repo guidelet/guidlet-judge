@@ -83,11 +83,26 @@ class HarnessService:
             tools_disabled=frozenset(
                 {
                     # deepagents builtin fs/exec
-                    "ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute",
+                    "ls",
+                    "read_file",
+                    "write_file",
+                    "edit_file",
+                    "delete",
+                    "glob",
+                    "grep",
+                    "execute",
                     # octop builtin net/shell/media/team
-                    "browser_use", "web_fetch", "web_search", "execute_shell", "shell",
-                    "send_file_to_user", "generate_image", "generate_video",
-                    "task", "ask_agent", "agent_list",
+                    "browser_use",
+                    "web_fetch",
+                    "web_search",
+                    "execute_shell",
+                    "shell",
+                    "send_file_to_user",
+                    "generate_image",
+                    "generate_video",
+                    "task",
+                    "ask_agent",
+                    "agent_list",
                 }
             ),
         )

@@ -21,13 +21,9 @@ from ktoxz.services.run_service import (
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 
 
-async def _owned_thread(
-    thread_id: str, user: User, db: AsyncSession
-) -> AssistantThread:
+async def _owned_thread(thread_id: str, user: User, db: AsyncSession) -> AssistantThread:
     r = await db.execute(
-        select(AssistantThread).where(
-            AssistantThread.id == thread_id, AssistantThread.user_id == user.id
-        )
+        select(AssistantThread).where(AssistantThread.id == thread_id, AssistantThread.user_id == user.id)
     )
     thread = r.scalar_one_or_none()
     if thread is None:
@@ -144,9 +140,7 @@ async def get_run_detail(
     db: AsyncSession = Depends(get_db),
 ):
     run = await _owned_run(run_id, user, db)
-    r = await db.execute(
-        select(ToolRun).where(ToolRun.run_id == run.id).order_by(ToolRun.started_at)
-    )
+    r = await db.execute(select(ToolRun).where(ToolRun.run_id == run.id).order_by(ToolRun.started_at))
     tools = [tool_run_dto(t) for t in r.scalars().all()]
     r = await db.execute(
         select(AssistantMessage)

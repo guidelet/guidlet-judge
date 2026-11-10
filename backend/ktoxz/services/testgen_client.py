@@ -33,9 +33,7 @@ class TestgenClient:
         return headers
 
     async def _get(self, path: str) -> Any:
-        response = await self._client.get(
-            f"{self.base_url}{path}", headers=self._headers()
-        )
+        response = await self._client.get(f"{self.base_url}{path}", headers=self._headers())
         if response.status_code == 404:
             return None
         response.raise_for_status()

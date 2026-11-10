@@ -22,9 +22,7 @@ async def stats(
         return int((await db.execute(query)).scalar_one())
 
     users_total = await count(select(func.count()).select_from(User))
-    users_active = await count(
-        select(func.count()).select_from(User).where(User.active.is_(True))
-    )
+    users_active = await count(select(func.count()).select_from(User).where(User.active.is_(True)))
     problems_total = await count(
         select(func.count()).select_from(Problem).where(Problem.deleted_at.is_(None))
     )

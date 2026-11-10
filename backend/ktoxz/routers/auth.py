@@ -50,9 +50,7 @@ async def login(
 ):
     check_login_rate(request.client.host if request.client else "unknown")
     user = await do_login(db, body.username, body.password)
-    await db.execute(
-        delete(Session).where(Session.expires_at <= datetime.now(timezone.utc))
-    )
+    await db.execute(delete(Session).where(Session.expires_at <= datetime.now(timezone.utc)))
     token, csrf = await create_session(db, user)
     await db.commit()
     set_session_cookies(response, token, csrf)
@@ -99,9 +97,7 @@ async def change_password(
     # Thu hồi mọi phiên khác, giữ phiên đang dùng
     token = request.cookies.get(SESSION_COOKIE) or ""
     await db.execute(
-        delete(Session).where(
-            Session.user_id == user.id, Session.token_hash != hash_token(token)
-        )
+        delete(Session).where(Session.user_id == user.id, Session.token_hash != hash_token(token))
     )
     await db.commit()
     return {"user": user_dto(current)}

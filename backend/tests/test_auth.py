@@ -16,9 +16,7 @@ async def test_login_ok_sets_cookies(client):
 
 
 async def test_login_wrong_password(client):
-    response = await client.post(
-        "/api/v1/auth/login", json={"username": "admin", "password": "sai-roi"}
-    )
+    response = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "sai-roi"})
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "INVALID_CREDENTIALS"
 
@@ -31,8 +29,7 @@ async def test_me_anonymous(client):
 
 async def test_change_password_requires_csrf(admin_client):
     response = await admin_client.patch(
-        "/api/v1/auth/password",
-        json={"currentPassword": "admin123!", "newPassword": "moi8kitu!"}
+        "/api/v1/auth/password", json={"currentPassword": "admin123!", "newPassword": "moi8kitu!"}
     )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "csrf_failed"
@@ -46,13 +43,9 @@ async def test_change_password_flow(admin_client, client):
     )
     assert response.status_code == 200
     # mật khẩu cũ không dùng lại được
-    response = await client.post(
-        "/api/v1/auth/login", json={"username": "admin", "password": "admin123!"}
-    )
+    response = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin123!"})
     assert response.status_code == 401
-    response = await client.post(
-        "/api/v1/auth/login", json={"username": "admin", "password": "moi8kitu!"}
-    )
+    response = await client.post("/api/v1/auth/login", json={"username": "admin", "password": "moi8kitu!"})
     assert response.status_code == 200
 
 
@@ -87,7 +80,5 @@ async def test_admin_locks_out_inactive_user(admin_client, client):
     )
     assert response.status_code == 200
     assert response.json()["user"]["active"] is False
-    response = await client.post(
-        "/api/v1/auth/login", json={"username": "khoa01", "password": "khoa12345"}
-    )
+    response = await client.post("/api/v1/auth/login", json={"username": "khoa01", "password": "khoa12345"})
     assert response.status_code == 401

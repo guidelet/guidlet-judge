@@ -87,23 +87,24 @@ def build_tools() -> list[Any]:
         scope = _get_scope()
         try:
             async with session_scope() as db:
-                rows = (await db.execute(
-                    sa.text(
-                        "SELECT p.id, p.title, p.time_limit_ms, p.memory_limit_mb, "
-                        "COUNT(t.id) AS test_count, COALESCE(SUM(t.points), 0) AS points "
-                        "FROM problems p LEFT JOIN testcases t ON t.problem_id = p.id "
-                        "WHERE p.deleted_at IS NULL "
-                        "GROUP BY p.id ORDER BY p.created_at DESC LIMIT :lim"
-                    ),
-                    {"lim": max(1, min(int(limit or 30), 50))},
-                )).fetchall()
+                rows = (
+                    await db.execute(
+                        sa.text(
+                            "SELECT p.id, p.title, p.time_limit_ms, p.memory_limit_mb, "
+                            "COUNT(t.id) AS test_count, COALESCE(SUM(t.points), 0) AS points "
+                            "FROM problems p LEFT JOIN testcases t ON t.problem_id = p.id "
+                            "WHERE p.deleted_at IS NULL "
+                            "GROUP BY p.id ORDER BY p.created_at DESC LIMIT :lim"
+                        ),
+                        {"lim": max(1, min(int(limit or 30), 50))},
+                    )
+                ).fetchall()
         except Exception as e:  # noqa: BLE001
             return _tool_error("list_problems", e)
         if not rows:
             return "Chưa có bài toán nào trên hệ thống."
         lines = [
-            f"- id={r[0]} | {r[1]} | {r[2]}ms / {r[3]}MB | {int(r[4])} test | {int(r[5])} điểm"
-            for r in rows
+            f"- id={r[0]} | {r[1]} | {r[2]}ms / {r[3]}MB | {int(r[4])} test | {int(r[5])} điểm" for r in rows
         ]
         out = "\n".join(lines)
         return out[:MAX_TOOL_OUTPUT_CHARS]
@@ -118,30 +119,35 @@ def build_tools() -> list[Any]:
         scope = _get_scope()
         try:
             async with session_scope() as db:
-                row = (await db.execute(
-                    sa.text(
-                        "SELECT id, title, statement, time_limit_ms, memory_limit_mb, "
-                        "checker_type, allowed_languages::text, created_at FROM problems "
-                        "WHERE id = :pid AND deleted_at IS NULL"
-                    ),
-                    {"pid": str(problem_id).strip()},
-                )).fetchone()
+                row = (
+                    await db.execute(
+                        sa.text(
+                            "SELECT id, title, statement, time_limit_ms, memory_limit_mb, "
+                            "checker_type, allowed_languages::text, created_at FROM problems "
+                            "WHERE id = :pid AND deleted_at IS NULL"
+                        ),
+                        {"pid": str(problem_id).strip()},
+                    )
+                ).fetchone()
                 if row is None:
                     return "Không tìm thấy bài toán. Dùng list_problems để lấy id đúng."
-                samples = (await db.execute(
-                    sa.text(
-                        "SELECT ordinal, input_text, expected_output FROM testcases "
-                        "WHERE problem_id = :pid AND hidden = false ORDER BY ordinal LIMIT 5"
-                    ),
-                    {"pid": row[0]},
-                )).fetchall()
-                total = (await db.execute(
-                    sa.text(
-                        "SELECT COUNT(*), COALESCE(SUM(points),0) FROM testcases "
-                        "WHERE problem_id = :pid"
-                    ),
-                    {"pid": row[0]},
-                )).fetchone()
+                samples = (
+                    await db.execute(
+                        sa.text(
+                            "SELECT ordinal, input_text, expected_output FROM testcases "
+                            "WHERE problem_id = :pid AND hidden = false ORDER BY ordinal LIMIT 5"
+                        ),
+                        {"pid": row[0]},
+                    )
+                ).fetchall()
+                total = (
+                    await db.execute(
+                        sa.text(
+                            "SELECT COUNT(*), COALESCE(SUM(points),0) FROM testcases WHERE problem_id = :pid"
+                        ),
+                        {"pid": row[0]},
+                    )
+                ).fetchone()
         except Exception as e:  # noqa: BLE001
             return _tool_error("get_problem", e)
         head = (
@@ -168,14 +174,16 @@ def build_tools() -> list[Any]:
         like = f"%{str(query).strip()[:120]}%"
         try:
             async with session_scope() as db:
-                rows = (await db.execute(
-                    sa.text(
-                        "SELECT id, title, substring(statement from 1 for 240) FROM problems "
-                        "WHERE deleted_at IS NULL AND (title ILIKE :q OR statement ILIKE :q) "
-                        "ORDER BY created_at DESC LIMIT :lim"
-                    ),
-                    {"q": like, "lim": max(1, min(int(limit or 8), 20))},
-                )).fetchall()
+                rows = (
+                    await db.execute(
+                        sa.text(
+                            "SELECT id, title, substring(statement from 1 for 240) FROM problems "
+                            "WHERE deleted_at IS NULL AND (title ILIKE :q OR statement ILIKE :q) "
+                            "ORDER BY created_at DESC LIMIT :lim"
+                        ),
+                        {"q": like, "lim": max(1, min(int(limit or 8), 20))},
+                    )
+                ).fetchall()
         except Exception as e:  # noqa: BLE001
             return _tool_error("search_statements", e)
         if not rows:
@@ -203,8 +211,9 @@ def build_tools() -> list[Any]:
                         "SELECT s.id, p.title, u.username, s.language, s.status, s.score, "
                         "s.max_score, s.created_at FROM submissions s "
                         "JOIN problems p ON p.id = s.problem_id "
-                        "JOIN users u ON u.id = s.user_id WHERE 1=1 " + filter_sql +
-                        " ORDER BY s.created_at DESC LIMIT :lim"
+                        "JOIN users u ON u.id = s.user_id WHERE 1=1 "
+                        + filter_sql
+                        + " ORDER BY s.created_at DESC LIMIT :lim"
                     )
                 else:
                     sql = (
@@ -239,28 +248,32 @@ def build_tools() -> list[Any]:
                 params: dict = {"sid": sid}
                 if not scope.is_admin:
                     params["uid"] = scope.user_id
-                head = (await db.execute(
-                    sa.text(
-                        "SELECT s.id, p.title, u.username, s.language, s.status, s.score, "
-                        "s.max_score, s.compile_output, s.created_at FROM submissions s "
-                        "JOIN problems p ON p.id = s.problem_id "
-                        "JOIN users u ON u.id = s.user_id "
-                        "WHERE s.id = :sid " + guard
-                    ),
-                    params,
-                )).fetchone()
+                head = (
+                    await db.execute(
+                        sa.text(
+                            "SELECT s.id, p.title, u.username, s.language, s.status, s.score, "
+                            "s.max_score, s.compile_output, s.created_at FROM submissions s "
+                            "JOIN problems p ON p.id = s.problem_id "
+                            "JOIN users u ON u.id = s.user_id "
+                            "WHERE s.id = :sid " + guard
+                        ),
+                        params,
+                    )
+                ).fetchone()
                 if head is None:
                     return (
                         "Không tìm thấy submission (hoặc không phải của bạn). "
                         "Dùng list_submissions để lấy id đúng."
                     )
-                tests = (await db.execute(
-                    sa.text(
-                        "SELECT ordinal, verdict, elapsed_ms, points_awarded FROM test_results "
-                        "WHERE submission_id = :sid ORDER BY ordinal"
-                    ),
-                    {"sid": sid},
-                )).fetchall()
+                tests = (
+                    await db.execute(
+                        sa.text(
+                            "SELECT ordinal, verdict, elapsed_ms, points_awarded FROM test_results "
+                            "WHERE submission_id = :sid ORDER BY ordinal"
+                        ),
+                        {"sid": sid},
+                    )
+                ).fetchall()
         except Exception as e:  # noqa: BLE001
             return _tool_error("get_submission_result", e)
         out = (
@@ -270,9 +283,7 @@ def build_tools() -> list[Any]:
         if head[7]:
             out += f"\n\nLỗi biên dịch:\n{head[7][:1500]}"
         if tests:
-            per_test = "\n".join(
-                f"- Test {t[0]}: {t[1]} ({t[2]}ms, {t[3]} điểm)" for t in tests
-            )
+            per_test = "\n".join(f"- Test {t[0]}: {t[1]} ({t[2]}ms, {t[3]} điểm)" for t in tests)
             out += f"\n\nKết quả từng test:\n{per_test}"
         else:
             out += "\n\nChưa có kết quả từng test (đang chờ chấm)."
@@ -292,22 +303,22 @@ def build_tools() -> list[Any]:
                     )
                     rows = (await db.execute(sa.text(sql))).fetchall()
                 else:
-                    rows = (await db.execute(
-                        sa.text(
-                            "SELECT s.id, p.title, u.username, s.status, s.created_at FROM submissions s "
-                            "JOIN problems p ON p.id = s.problem_id JOIN users u ON u.id = s.user_id "
-                            "WHERE s.status IN ('QUEUED','COMPILING','RUNNING') AND s.user_id = :uid "
-                            "ORDER BY s.created_at"
-                        ),
-                        {"uid": scope.user_id},
-                    )).fetchall()
+                    rows = (
+                        await db.execute(
+                            sa.text(
+                                "SELECT s.id, p.title, u.username, s.status, s.created_at FROM submissions s "
+                                "JOIN problems p ON p.id = s.problem_id JOIN users u ON u.id = s.user_id "
+                                "WHERE s.status IN ('QUEUED','COMPILING','RUNNING') AND s.user_id = :uid "
+                                "ORDER BY s.created_at"
+                            ),
+                            {"uid": scope.user_id},
+                        )
+                    ).fetchall()
         except Exception as e:  # noqa: BLE001
             return _tool_error("get_queue_status", e)
         if not rows:
             return "Hàng đợi trống — không có bài nào đang chờ chấm."
-        return _join_budgeted(
-            [f"- {r[0]} | {r[1]} | {r[2]} | {r[3]} | vào lúc {r[4]}" for r in rows]
-        )
+        return _join_budgeted([f"- {r[0]} | {r[1]} | {r[2]} | {r[3]} | vào lúc {r[4]}" for r in rows])
 
     @tool
     async def list_generation_jobs(limit: int = 10) -> str:
@@ -317,9 +328,7 @@ def build_tools() -> list[Any]:
             limit: Số job tối đa (1-20).
         """
         try:
-            jobs = await get_testgen_client().list_generation_jobs(
-                max(1, min(int(limit or 10), 20))
-            )
+            jobs = await get_testgen_client().list_generation_jobs(max(1, min(int(limit or 10), 20)))
         except Exception as e:  # noqa: BLE001
             return (
                 f"Không lấy được danh sách generation job (dịch vụ TestcaseGenerator "
@@ -373,7 +382,13 @@ def build_tools() -> list[Any]:
 
 
 TOOL_NAMES = {
-    "list_problems", "get_problem", "search_statements", "list_submissions",
-    "get_submission_result", "get_queue_status", "list_generation_jobs",
-    "get_generation_job", "get_certified_suite",
+    "list_problems",
+    "get_problem",
+    "search_statements",
+    "list_submissions",
+    "get_submission_result",
+    "get_queue_status",
+    "list_generation_jobs",
+    "get_generation_job",
+    "get_certified_suite",
 }

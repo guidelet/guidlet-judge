@@ -28,8 +28,10 @@ class FakeHarness:
 
         yield HarnessEvent("token", {"text": "Kết quả "})
         yield HarnessEvent("tool_started", {"tool_call_id": "c1", "name": "list_problems", "args": "{}"})
-        yield HarnessEvent("tool_finished", {"tool_call_id": "c1", "name": "list_problems",
-                                             "result": "- id=prb_x | Tổng hai số"})
+        yield HarnessEvent(
+            "tool_finished",
+            {"tool_call_id": "c1", "name": "list_problems", "result": "- id=prb_x | Tổng hai số"},
+        )
         yield HarnessEvent("token", {"text": "có 1 bài: Tổng hai số."})
         yield HarnessEvent("usage", {"input_tokens": 10, "output_tokens": 5})
         yield HarnessEvent("done", {})
@@ -43,9 +45,7 @@ def fake_harness(monkeypatch):
 
 
 async def _new_thread(client) -> str:
-    response = await client.post(
-        "/api/v1/assistant/threads", json={}, headers=csrf_headers(client)
-    )
+    response = await client.post("/api/v1/assistant/threads", json={}, headers=csrf_headers(client))
     assert response.status_code == 201, response.text
     return response.json()["thread"]["id"]
 
@@ -102,9 +102,7 @@ async def test_message_run_completes_with_events(admin_client, fake_harness):
     assert detail["toolActivity"][0]["status"] == "finished"
 
     # thread hết run active
-    thread = (
-        await admin_client.get(f"/api/v1/assistant/threads/{thread_id}")
-    ).json()
+    thread = (await admin_client.get(f"/api/v1/assistant/threads/{thread_id}")).json()
     assert thread["thread"]["activeRunId"] is None
     assert len(thread["messages"]) == 2
 
@@ -123,11 +121,7 @@ async def test_sse_stream_and_resume(admin_client, fake_harness):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     raw = response.text
-    events = [
-        json.loads(line[6:])
-        for line in raw.splitlines()
-        if line.startswith("data: ")
-    ]
+    events = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: ")]
     types = []
     for line in raw.splitlines():
         if line.startswith("event: "):
@@ -139,9 +133,7 @@ async def test_sse_stream_and_resume(admin_client, fake_harness):
 
     # resume từ giữa: chỉ nhận sự kiện sau seq 2
     response = await admin_client.get(f"/api/v1/assistant/runs/{run_id}/events?after=2")
-    resumed_types = [
-        line[7:] for line in response.text.splitlines() if line.startswith("event: ")
-    ]
+    resumed_types = [line[7:] for line in response.text.splitlines() if line.startswith("event: ")]
     assert "run_started" not in resumed_types
     assert "run_completed" in resumed_types
 
@@ -208,9 +200,7 @@ async def test_active_run_blocks_new_message(admin_client, fake_harness, monkeyp
     )
     assert response.status_code == 409
     # dọn dẹp run đang treo cho test kế tiếp
-    detail = (
-        await admin_client.get(f"/api/v1/assistant/threads/{thread_id}")
-    ).json()
+    detail = (await admin_client.get(f"/api/v1/assistant/threads/{thread_id}")).json()
     if detail["thread"]["activeRunId"]:
         await admin_client.post(
             f"/api/v1/assistant/runs/{detail['thread']['activeRunId']}/cancel",
@@ -232,9 +222,15 @@ async def test_tool_scoping_by_role(user_client, admin_client, client):
 
     tools = {t.name: t for t in build_tools()}
     assert set(tools) == {
-        "list_problems", "get_problem", "search_statements", "list_submissions",
-        "get_submission_result", "get_queue_status", "list_generation_jobs",
-        "get_generation_job", "get_certified_suite",
+        "list_problems",
+        "get_problem",
+        "search_statements",
+        "list_submissions",
+        "get_submission_result",
+        "get_queue_status",
+        "list_generation_jobs",
+        "get_generation_job",
+        "get_certified_suite",
     }
 
     # user thường: scope của sv001 → thấy đúng submission của mình
@@ -242,14 +238,15 @@ async def test_tool_scoping_by_role(user_client, admin_client, client):
     sv = next(u for u in users if u["username"] == "sv001")
     from ktoxz.services.agent_tools import current_scope
 
-    token = current_scope.set(RunScope(run_id="run_test", user_id=sv["id"],
-                                       thread_id="thd_test", is_admin=False))
+    token = current_scope.set(
+        RunScope(run_id="run_test", user_id=sv["id"], thread_id="thd_test", is_admin=False)
+    )
     try:
         out = await tools["list_submissions"].coroutine(limit=10)
         assert "sv001" in out
-        mine = (await user_client.get(
-            "/api/v1/submissions", headers=csrf_headers(user_client)
-        )).json()["submissions"]
+        mine = (await user_client.get("/api/v1/submissions", headers=csrf_headers(user_client))).json()[
+            "submissions"
+        ]
         sid = mine[0]["id"]
         detail = await tools["get_submission_result"].coroutine(submission_id=sid)
         assert sid in detail
@@ -266,8 +263,7 @@ async def test_get_problem_hides_hidden_tests(client):
     tools = {t.name: t for t in build_tools()}
     problems = (await client.get("/api/v1/problems")).json()["problems"]
     pid = next(p["id"] for p in problems if p["slug"] == "tong-hai-so")
-    token = current_scope.set(RunScope(run_id="run_t", user_id="usr_t",
-                                       thread_id="thd_t", is_admin=False))
+    token = current_scope.set(RunScope(run_id="run_t", user_id="usr_t", thread_id="thd_t", is_admin=False))
     try:
         out = await tools["get_problem"].coroutine(problem_id=pid)
     finally:

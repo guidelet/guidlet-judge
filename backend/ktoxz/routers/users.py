@@ -60,9 +60,7 @@ async def list_users(
         .group_by(User.id)
         .order_by(User.created_at)
     )
-    return {
-        "users": [user_dto(u, submission_count=count) for u, count in r.fetchall()]
-    }
+    return {"users": [user_dto(u, submission_count=count) for u, count in r.fetchall()]}
 
 
 @router.post("", status_code=201)
@@ -74,9 +72,7 @@ async def create_user(
     username = _validate_username(body.username)
     _validate_password(body.password)
     role = "ADMIN" if body.role == "ADMIN" else "USER"
-    existing = await db.execute(
-        select(User).where(func.lower(User.username) == username.lower())
-    )
+    existing = await db.execute(select(User).where(func.lower(User.username) == username.lower()))
     if existing.scalar_one_or_none() is not None:
         raise ApiError("USERNAME_EXISTS", "Username đã tồn tại", 409)
     user = User(
@@ -110,9 +106,7 @@ async def update_user(
         role = body.role
     active = user.active if body.active is None else body.active
     if user.id == admin.id and (role != "ADMIN" or not active):
-        raise ApiError(
-            "CANNOT_LOCK_SELF", "Admin không thể tự hạ quyền hoặc khóa tài khoản của mình", 400
-        )
+        raise ApiError("CANNOT_LOCK_SELF", "Admin không thể tự hạ quyền hoặc khóa tài khoản của mình", 400)
 
     user.role = role
     user.active = active

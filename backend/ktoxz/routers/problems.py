@@ -51,9 +51,7 @@ def _positive_int(value: object, fallback: int, mn: int, mx: int, field: str) ->
 
 
 async def get_problem(db: AsyncSession, problem_id: str) -> Problem | None:
-    r = await db.execute(
-        select(Problem).where(Problem.id == problem_id, Problem.deleted_at.is_(None))
-    )
+    r = await db.execute(select(Problem).where(Problem.id == problem_id, Problem.deleted_at.is_(None)))
     return r.scalar_one_or_none()
 
 
@@ -112,8 +110,7 @@ async def list_problems(db: AsyncSession = Depends(get_db)):
     )
     return {
         "problems": [
-            problem_dto(p, test_count=count, total_points=int(points))
-            for p, count, points in r.fetchall()
+            problem_dto(p, test_count=count, total_points=int(points)) for p, count, points in r.fetchall()
         ]
     }
 
@@ -151,11 +148,7 @@ async def get_problem_detail(problem_id: str, db: AsyncSession = Depends(get_db)
         .order_by(Testcase.ordinal)
     )
     samples = [testcase_dto(t) for t in r.scalars().all()]
-    return {
-        "problem": problem_dto(
-            problem, test_count=count, total_points=points, samples=samples
-        )
-    }
+    return {"problem": problem_dto(problem, test_count=count, total_points=points, samples=samples)}
 
 
 @router.patch("/{problem_id}")
@@ -172,9 +165,7 @@ async def update_problem(
         problem.title = _require_str(body.title, "title", 200)
     if body.statement is not None:
         problem.statement = _require_str(body.statement, "statement")
-    problem.time_limit_ms = _positive_int(
-        body.timeLimitMs, problem.time_limit_ms, 50, 30_000, "timeLimitMs"
-    )
+    problem.time_limit_ms = _positive_int(body.timeLimitMs, problem.time_limit_ms, 50, 30_000, "timeLimitMs")
     problem.memory_limit_mb = _positive_int(
         body.memoryLimitMb, problem.memory_limit_mb, 16, 2048, "memoryLimitMb"
     )
@@ -213,9 +204,7 @@ async def list_testcases(
     problem = await get_problem(db, problem_id)
     if problem is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy bài toán", 404)
-    r = await db.execute(
-        select(Testcase).where(Testcase.problem_id == problem.id).order_by(Testcase.ordinal)
-    )
+    r = await db.execute(select(Testcase).where(Testcase.problem_id == problem.id).order_by(Testcase.ordinal))
     return {"testcases": [testcase_dto(t) for t in r.scalars().all()]}
 
 
@@ -229,9 +218,10 @@ async def create_testcase(
     problem = await get_problem(db, problem_id)
     if problem is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy bài toán", 404)
-    if len(body.input.encode("utf-8")) > TESTCASE_JSON_LIMIT or len(
-        body.expectedOutput.encode("utf-8")
-    ) > TESTCASE_JSON_LIMIT:
+    if (
+        len(body.input.encode("utf-8")) > TESTCASE_JSON_LIMIT
+        or len(body.expectedOutput.encode("utf-8")) > TESTCASE_JSON_LIMIT
+    ):
         raise ApiError("VALIDATION_ERROR", "Testcase vượt quá giới hạn dung lượng", 400)
     testcase = Testcase(
         id=new_id("tst"),
@@ -310,9 +300,7 @@ async def bulk_import_testcases(
     data = await request.body()
     pairs = parse_testcase_zip(data)
 
-    r = await db.execute(
-        select(Testcase).where(Testcase.problem_id == problem.id)
-    )
+    r = await db.execute(select(Testcase).where(Testcase.problem_id == problem.id))
     by_ordinal = {t.ordinal: t for t in r.scalars().all()}
     created = updated = 0
     for ordinal, input_text, expected in pairs:

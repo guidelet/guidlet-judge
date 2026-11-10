@@ -67,9 +67,7 @@ class OllamaProvider:
             except Exception as e:  # noqa: BLE001
                 raise ModelProviderError(f"chat thất bại: {e}") from e
             await asyncio.sleep(min(2**attempt * 0.5, 5.0) + random.uniform(0, 0.3))
-        raise ModelProviderError(
-            f"chat thất bại sau khi thử lại: {last_exc}", transient=True
-        ) from last_exc
+        raise ModelProviderError(f"chat thất bại sau khi thử lại: {last_exc}", transient=True) from last_exc
 
     async def check(self) -> bool:
         try:

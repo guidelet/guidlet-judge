@@ -27,6 +27,7 @@ from ktoxz.services.auth_service import ApiError, require_admin, require_user
 log = get_logger(__name__)
 router = APIRouter(prefix="/api/v1/submissions", tags=["submissions"])
 
+
 async def _load_row(db: AsyncSession, submission_id: str):
     r = await db.execute(
         select(Submission, Problem.title, User.username)
@@ -39,16 +40,12 @@ async def _load_row(db: AsyncSession, submission_id: str):
 
 async def _load_tests(db: AsyncSession, submission_id: str) -> list[TestResult]:
     r = await db.execute(
-        select(TestResult)
-        .where(TestResult.submission_id == submission_id)
-        .order_by(TestResult.ordinal)
+        select(TestResult).where(TestResult.submission_id == submission_id).order_by(TestResult.ordinal)
     )
     return list(r.scalars().all())
 
 
-async def _submission_response(
-    db: AsyncSession, submission_id: str, *, include_source: bool = False
-) -> dict:
+async def _submission_response(db: AsyncSession, submission_id: str, *, include_source: bool = False) -> dict:
     row = await _load_row(db, submission_id)
     if row is None:
         raise ApiError("NOT_FOUND", "Không tìm thấy submission", 404)
@@ -104,6 +101,7 @@ async def create_submission(
     await db.commit()
     return {"submission": await _submission_response(db, submission.id)}
 
+
 @router.get("")
 async def list_submissions(
     limit: int = Query(default=30, ge=1, le=100),
@@ -122,11 +120,7 @@ async def list_submissions(
     out = []
     for submission, problem_title, username in (await db.execute(query)).fetchall():
         tests = await _load_tests(db, submission.id)
-        out.append(
-            submission_dto(
-                submission, tests, problem_title=problem_title, username=username
-            )
-        )
+        out.append(submission_dto(submission, tests, problem_title=problem_title, username=username))
     return {"submissions": out}
 
 

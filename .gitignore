@@ -48,3 +48,15 @@ yarn-error.log*
 /build/
 /.openai/
 *.log
+
+# --- v2 additions ---
+backend/.venv/
+backend/.pytest_cache/
+web/node_modules/
+web/.next/
+data/
+*.log
+
+__pycache__/
+.venv/
+.chrome-diagram-export/

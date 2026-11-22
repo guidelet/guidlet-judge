@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 from langchain_core.tools import BaseTool
 from octop_harness import ChatRequest, HarnessAgent, HarnessAgentConfig
+from octop_harness.middleware.tools_filter import ToolsFilterMiddleware
 
 from ktoxz.adapters.llm_registry import LlmSettings, build_harness_provider_config
 from ktoxz.domain.scope import RunScope
@@ -70,8 +71,21 @@ DISABLED_BUILTIN_TOOLS = frozenset(
         "task",
         "ask_agent",
         "agent_list",
+        "write_todos",
+        "current_time",
+        "desktop_screenshot",
+        "read_env_file",
+        "write_env_file",
     }
 )
+
+
+class _FilteredToolsMiddleware(ToolsFilterMiddleware):
+    """Lọc tool bị tắt ở vị trí `SummarizationMiddleware` để deepagents không tính 16 tool
+    tắt (~6500 token) vào ngân sách input khi chạy vLLM `ctx=8192` (D23.5).
+    """
+
+    name = "SummarizationMiddleware"
 
 
 @dataclass(frozen=True)
@@ -142,11 +156,12 @@ class HarnessService:
             tool_guard_enabled=True,
             # octop-harness 1.0.5 chỉ chấp nhận 'en' hoặc 'zh' (trả lời tiếng Việt điều khiển qua SYSTEM_PROMPT).
             language="en",
-            todos_enabled=True,
+            todos_enabled=False,
             skills_dir=None,
             subagents_auto_load=False,
             tools_disabled=DISABLED_BUILTIN_TOOLS,
         )
+        cfg.middleware = [_FilteredToolsMiddleware(config=cfg)]
         agent = HarnessAgent(cfg)
         agent.append_mcp_tools(self._tools)
         log.info("harness_agent_built", provider=provider.id, model=s.llm.model)

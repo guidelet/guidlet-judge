@@ -14,7 +14,7 @@ from ktoxz.adapters.llm_registry import (
     build_harness_provider_config,
     get_llm_provider,
 )
-from ktoxz.adapters.octop_harness import HarnessService, HarnessSettings
+from ktoxz.adapters.octop_harness import DISABLED_BUILTIN_TOOLS, HarnessService, HarnessSettings
 from ktoxz.adapters.ollama import OllamaProvider
 from ktoxz.adapters.openai_chat import OpenAIChatProvider
 from ktoxz.config import Settings
@@ -197,6 +197,12 @@ async def test_harness_builds_agent_from_registry_without_hardcoded_ollama(tmp_p
         assert agent.config.providers[0].id == "openai"
         assert agent.config.providers[0].base_url == "http://127.0.0.1:8001/v1"
         assert agent.config.providers[0].models[0].context_window == 16384
+        assert {
+            "read_env_file",
+            "write_env_file",
+            "desktop_screenshot",
+            "write_todos",
+        } <= DISABLED_BUILTIN_TOOLS
     finally:
         await service.close()
 

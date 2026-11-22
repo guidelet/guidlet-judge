@@ -21,7 +21,7 @@ from ktoxz.adapters.database import Database
 from ktoxz.config import Settings
 from ktoxz.domain.lifecycle import JobLifecycle
 from ktoxz.domain.scope import RunScope
-from ktoxz.errors import ApiError
+from ktoxz.errors import AgentRuntimeError, ApiError
 from ktoxz.logging_setup import get_logger
 from ktoxz.models import AssistantMessage, AssistantThread, Run, User, utcnow
 from ktoxz.ports import AgentRuntime, ChatModel, JsonDict
@@ -284,6 +284,10 @@ class AssistantRun(JobLifecycle[RunContext, StreamResult]):
             await self._ex.agent.cancel(job.thread_id)
             status = "failed"
             error = f"Vượt thời gian tối đa ({settings.run_timeout_seconds}s) — đã dừng."
+        except AgentRuntimeError as e:
+            log.error("agent_runtime_error", run_id=job.run_id, error=str(e)[:400])
+            status = "failed"
+            error = str(e)
         except Exception as e:  # noqa: BLE001 - lỗi bất kỳ từ agent runtime bên thứ ba: ghi thành run failed cho người dùng thấy, đã log
             log.error("agent_stream_failed", run_id=job.run_id, error=str(e)[:400])
             status = "failed"

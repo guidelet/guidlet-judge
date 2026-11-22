@@ -12,8 +12,8 @@ from langchain_core.tools import BaseTool
 
 from ktoxz.adapters.clock import SystemClock
 from ktoxz.adapters.database import Database
+from ktoxz.adapters.llm_registry import LlmSettings, build_chat_model
 from ktoxz.adapters.octop_harness import HarnessService, HarnessSettings
-from ktoxz.adapters.ollama import OllamaProvider
 from ktoxz.adapters.testgen_http import TestgenClient
 from ktoxz.adapters.testgen_judge import JudgeClientSettings, TestgenJudgeClient
 from ktoxz.config import Settings
@@ -74,15 +74,13 @@ def build_worker_container(settings: Settings) -> WorkerContainer:
 def build_app_container(settings: Settings) -> AppContainer:
     database = Database(settings.database_url)
     testgen = TestgenClient(settings.testgen_api_url, settings.testgen_api_key)
-    chat_model = OllamaProvider(settings.ollama_base_url, settings.chat_model)
+    llm_settings = LlmSettings.from_settings(settings)
+    chat_model = build_chat_model(llm_settings)
     tools = build_tools(database, testgen, settings.max_tool_output_chars)
     harness = HarnessService(
-        HarnessSettings(
-            ollama_base_url=settings.ollama_base_url,
-            chat_model=settings.chat_model,
-            workspace=settings.harness_workspace,
-        ),
+        HarnessSettings(llm=llm_settings, workspace=settings.harness_workspace),
         tools,
+        readiness_check=chat_model.check,
     )
     executor = RunExecutor(database, harness, chat_model, RunSettings.from_settings(settings))
     return AppContainer(

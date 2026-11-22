@@ -22,15 +22,22 @@ async def healthz() -> dict[str, str]:
 
 @router.get("/api/ready")
 async def ready(container: AppContainer = Depends(get_container)) -> dict[str, object]:
-    """Trạng thái deps: db (bắt buộc), ollama + testgen (tùy chọn, có thể muộn)."""
-    checks: dict[str, bool | str] = {}
+    """Trạng thái deps: db (bắt buộc), llm + testgen (tùy chọn, có thể muộn)."""
+    checks: dict[str, object] = {}
     try:
         async with container.database.engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         checks["database"] = True
     except (SQLAlchemyError, OSError) as e:
         checks["database"] = str(e)[:160]
-    checks["ollama"] = await container.chat_model.check()
+    llm_ok = await container.chat_model.check()
+    checks["llm"] = {
+        "ready": llm_ok,
+        "provider": container.settings.llm_provider,
+        "model": container.settings.llm_model,
+    }
+    # Giữ khóa `ollama` để tương thích ngược với caller cũ.
+    checks["ollama"] = llm_ok
     try:
         await container.judge.languages()
         checks["testgen"] = True

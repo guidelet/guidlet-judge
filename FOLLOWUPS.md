@@ -9,3 +9,4 @@
 | 5 | `/healthz` mới chỉ trả trạng thái của chính backend; trạng thái các phụ thuộc nằm ở `/api/ready` | V1 | Thêm phụ thuộc vào `/healthz` là đổi hợp đồng API, cần báo phía gọi |
 | 6 | `octop_harness` chỉ khai báo `language` là `'en'` hoặc `'zh'`; code vẫn truyền `'vi'` (có `type: ignore`) | nhánh `harness_v1` | Nhánh `harness_v1` đang sửa thành `'en'`; khi merge thì bỏ `type: ignore` |
 | 7 | Script `scripts/export_class_diagram_*.py` và các file sơ đồ trong `docs/` chưa được commit; cần quyết định giữ hay bỏ | S6, S8 | Nằm ở working tree của nhánh `harness_v1` |
+| 8 | `JudgeRequestError` (test/request quá lớn, 400/422) hiện ghi `IE` giống lỗi hạ tầng; trạng thái riêng cần đổi schema | D3, PR #2 | Cần duyệt đổi lược đồ trước khi thêm trạng thái tách khỏi `IE` |

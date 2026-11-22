@@ -30,7 +30,7 @@ Script này khởi động Postgres (`infra/docker-compose.yml`), backend, judge
 Nếu muốn chạy từng phần riêng:
 
 ```powershell
-docker compose -f infra/docker-compose.yml up -d
+docker compose -f infra/docker-compose.yml --env-file .env up -d
 cd backend; uv sync --locked --python 3.12
 uv run uvicorn ktoxz.main:app --host 127.0.0.1 --port 8084
 uv run python -m ktoxz.services.worker      # terminal khác
@@ -80,5 +80,6 @@ web/           Next.js (app/, features/, shared/)
 - Quy tắc chung của org: [docs/QUY-TAC-CODE.md](docs/QUY-TAC-CODE.md).
 - Quy ước riêng và ngoại lệ của repo: [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 - Kiến trúc, chiều phụ thuộc, điểm mở rộng: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- Triển khai trên A6000: [docs/deploy-a6000.md](docs/deploy-a6000.md) và nhật ký vận hành [OPS_LOG.md](OPS_LOG.md).
 - Kế hoạch refactor và các điểm chờ quyết định: [docs/REFACTOR-PLAN.md](docs/REFACTOR-PLAN.md).
 - Việc còn để lại: [FOLLOWUPS.md](FOLLOWUPS.md).

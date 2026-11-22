@@ -264,13 +264,15 @@ def map_chunk(chunk: Mapping[str, Any], seen: set[str]) -> AgentEvent | None:
         return AgentEvent("token", {"text": chunk.get("content", "")})
     if t == "tool_call_chunk":
         cid = chunk.get("id") or ""
-        if cid and cid in seen:
+        name = chunk.get("name") or ""
+        # vLLM/OpenAI stream tách các mảnh args tiếp theo với id=None, name=None; chỉ phát tool_started khi có tên tool.
+        if not name or (cid and cid in seen):
             return None
         if cid:
             seen.add(cid)
         return AgentEvent(
             "tool_started",
-            {"tool_call_id": cid, "name": chunk.get("name", ""), "args": chunk.get("args", "")},
+            {"tool_call_id": cid, "name": name, "args": chunk.get("args") or ""},
         )
     if t == "tool_result":
         out = None

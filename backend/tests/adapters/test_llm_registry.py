@@ -14,7 +14,7 @@ from ktoxz.adapters.llm_registry import (
     build_harness_provider_config,
     get_llm_provider,
 )
-from ktoxz.adapters.octop_harness import DISABLED_BUILTIN_TOOLS, HarnessService, HarnessSettings
+from ktoxz.adapters.octop_harness import DISABLED_BUILTIN_TOOLS, HarnessService, HarnessSettings, map_chunk
 from ktoxz.adapters.ollama import OllamaProvider
 from ktoxz.adapters.openai_chat import OpenAIChatProvider
 from ktoxz.config import Settings
@@ -219,3 +219,13 @@ async def test_harness_build_failure_error_is_provider_agnostic(tmp_path: Path) 
     with pytest.raises(AgentRuntimeError) as exc_info:
         await service.get_agent()
     assert "ollama" not in str(exc_info.value).lower()
+
+
+def test_map_chunk_ignores_streamed_tool_arg_deltas_without_name() -> None:
+    seen: set[str] = set()
+    first = map_chunk({"type": "tool_call_chunk", "id": "call_1", "name": "get_problem", "args": ""}, seen)
+    delta = map_chunk({"type": "tool_call_chunk", "id": None, "name": None, "args": '{"id":"p1"}'}, seen)
+    dup = map_chunk({"type": "tool_call_chunk", "id": "call_1", "name": "get_problem", "args": "{}"}, seen)
+    assert first is not None and first.type == "tool_started" and first.data["name"] == "get_problem"
+    assert delta is None
+    assert dup is None

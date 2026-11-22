@@ -38,7 +38,10 @@ cd ..\web; npm ci; npm run dev                # terminal khác
 ```
 
 Mọi cấu hình nằm trong biến môi trường `KTOXZ_*`. Xem mô tả từng biến ở `.env.example`.
-Thiếu biến bắt buộc thì backend dừng ngay khi khởi động.
+Thiếu biến bắt buộc hoặc sai ràng buộc (ví dụ `KTOXZ_LLM_MAX_INPUT_TOKENS + KTOXZ_LLM_MAX_OUTPUT_TOKENS > KTOXZ_LLM_CONTEXT_WINDOW`) thì backend dừng ngay khi khởi động.
+
+- **LLM trợ lý AI:** chọn qua `KTOXZ_LLM_PROVIDER` (`ollama` mặc định hoặc `openai` cho vLLM / endpoint OpenAI-compatible), kèm `KTOXZ_LLM_BASE_URL`, `KTOXZ_LLM_MODEL` và `KTOXZ_LLM_API_KEY` (tùy chọn). Khi `KTOXZ_LLM_PROVIDER=ollama`, hai biến cũ `KTOXZ_OLLAMA_BASE_URL` và `KTOXZ_CHAT_MODEL` vẫn tương thích ngược.
+- **Trạng thái dịch vụ:** `/healthz` báo liveness; `/api/ready` báo trạng thái `database`, `llm` (`ready`, `provider`, `model`) và `testgen`. Khi LLM chưa sẵn sàng (ví dụ vLLM đang khởi động), trợ lý báo rõ `"Model chưa sẵn sàng"` thay vì treo.
 
 ## Cách chạy test
 

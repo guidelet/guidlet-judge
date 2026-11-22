@@ -1,0 +1,193 @@
+"""Strategy + Registry LLM, kiểm tra config Pydantic và HarnessService (không gọi mạng, T3)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import SecretStr, ValidationError
+
+from ktoxz.adapters.llm_registry import (
+    LlmSettings,
+    build_chat_model,
+    build_harness_provider_config,
+    get_llm_provider,
+)
+from ktoxz.adapters.octop_harness import HarnessService, HarnessSettings
+from ktoxz.adapters.ollama import OllamaProvider
+from ktoxz.adapters.openai_chat import OpenAIChatProvider
+from ktoxz.config import Settings
+from ktoxz.domain.scope import RunScope
+from ktoxz.errors import AgentRuntimeError
+
+
+def _base_settings_kwargs(**overrides: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "api_host": "127.0.0.1",
+        "web_origin": "http://test",
+        "admin_password": "password123",
+        "database_url": "postgresql+asyncpg://u:p@localhost:5433/db",
+        "testgen_api_url": "http://testgen.invalid",
+    }
+    data.update(overrides)
+    return data
+
+
+def test_settings_default_context_window_and_legacy_ollama_compatibility() -> None:
+    settings = Settings(
+        **_base_settings_kwargs(
+            ollama_base_url="http://127.0.0.1:11434",
+            chat_model="qwen2.5:7b",
+        )
+    )
+    assert settings.llm_provider == "ollama"
+    assert settings.llm_base_url == "http://127.0.0.1:11434"
+    assert settings.llm_model == "qwen2.5:7b"
+    assert settings.llm_api_key.get_secret_value() == ""
+    assert settings.llm_context_window <= 16384
+    assert settings.llm_max_input_tokens + settings.llm_max_output_tokens <= settings.llm_context_window
+
+
+def test_settings_openai_does_not_require_legacy_ollama_vars() -> None:
+    settings = Settings(
+        **_base_settings_kwargs(
+            llm_provider="openai",
+            llm_base_url="http://127.0.0.1:8001/v1",
+            llm_model="google/gemma-4-31B-it",
+            llm_api_key=SecretStr("top-secret-key"),
+        )
+    )
+    assert settings.llm_provider == "openai"
+    assert settings.llm_base_url == "http://127.0.0.1:8001/v1"
+    assert settings.llm_model == "google/gemma-4-31B-it"
+    assert "top-secret-key" not in repr(settings)
+    assert settings.llm_api_key.get_secret_value() == "top-secret-key"
+
+
+def test_settings_rejects_token_budget_exceeding_context_window() -> None:
+    with pytest.raises(ValidationError, match="KTOXZ_LLM_CONTEXT_WINDOW"):
+        Settings(
+            **_base_settings_kwargs(
+                llm_provider="openai",
+                llm_base_url="http://127.0.0.1:8001/v1",
+                llm_model="google/gemma-4-31B-it",
+                llm_context_window=8192,
+                llm_max_input_tokens=6000,
+                llm_max_output_tokens=3000,
+            )
+        )
+
+
+def test_settings_rejects_unknown_llm_provider_at_startup() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            **_base_settings_kwargs(
+                llm_provider="anthropic-unknown",
+                llm_base_url="http://example.invalid",
+                llm_model="m",
+            )
+        )
+
+
+def test_settings_rejects_missing_openai_base_url_or_model() -> None:
+    with pytest.raises(ValidationError, match="KTOXZ_LLM_BASE_URL"):
+        Settings(**_base_settings_kwargs(llm_provider="openai", llm_model="google/gemma-4-31B-it"))
+    with pytest.raises(ValidationError, match="KTOXZ_LLM_MODEL"):
+        Settings(**_base_settings_kwargs(llm_provider="openai", llm_base_url="http://127.0.0.1:8001/v1"))
+
+
+async def test_registry_builds_ollama_chat_model_and_provider_config() -> None:
+    cfg = LlmSettings(
+        provider="ollama",
+        base_url="http://127.0.0.1:11434",
+        model="qwen2.5:7b",
+        context_window=16384,
+        max_input_tokens=12288,
+        max_output_tokens=4096,
+    )
+    chat = build_chat_model(cfg)
+    try:
+        assert isinstance(chat, OllamaProvider)
+        assert chat.base_url == "http://127.0.0.1:11434"
+        assert chat.chat_model == "qwen2.5:7b"
+    finally:
+        await chat.close()
+
+    provider_cfg = build_harness_provider_config(cfg)
+    assert provider_cfg.id == "ollama"
+    assert provider_cfg.base_url == "http://127.0.0.1:11434/v1"
+    assert provider_cfg.api_key == "ollama"
+    assert provider_cfg.models[0].id == "qwen2.5:7b"
+    assert provider_cfg.models[0].context_window == 16384
+    assert provider_cfg.models[0].max_input_tokens == 12288
+    assert provider_cfg.models[0].max_output_tokens == 4096
+
+
+async def test_registry_builds_openai_chat_model_and_provider_config() -> None:
+    cfg = LlmSettings(
+        provider="openai",
+        base_url="http://127.0.0.1:8001/v1/",
+        model="google/gemma-4-31B-it",
+        api_key=SecretStr("vllm-key"),
+        context_window=16384,
+        max_input_tokens=12000,
+        max_output_tokens=4000,
+    )
+    chat = build_chat_model(cfg)
+    try:
+        assert isinstance(chat, OpenAIChatProvider)
+        assert chat.base_url == "http://127.0.0.1:8001/v1"
+        assert chat.model == "google/gemma-4-31B-it"
+    finally:
+        await chat.close()
+
+    provider_cfg = build_harness_provider_config(cfg)
+    assert provider_cfg.id == "openai"
+    assert provider_cfg.base_url == "http://127.0.0.1:8001/v1"
+    assert provider_cfg.api_key == "vllm-key"
+    assert provider_cfg.models[0].id == "google/gemma-4-31B-it"
+    assert provider_cfg.models[0].context_window == 16384
+    assert provider_cfg.models[0].max_input_tokens == 12000
+    assert provider_cfg.models[0].max_output_tokens == 4000
+
+
+def test_registry_rejects_unknown_provider() -> None:
+    with pytest.raises(ValueError, match="không được hỗ trợ"):
+        get_llm_provider("unknown-provider")
+
+
+async def test_harness_fails_fast_with_clear_message_when_model_not_ready(tmp_path: Path) -> None:
+    async def not_ready() -> bool:
+        return False
+
+    cfg = LlmSettings(
+        provider="openai",
+        base_url="http://127.0.0.1:19999/v1",
+        model="google/gemma-4-31B-it",
+    )
+    service = HarnessService(HarnessSettings(llm=cfg, workspace=tmp_path), [], readiness_check=not_ready)
+    scope = RunScope(run_id="run_1", user_id="usr_1", thread_id="thd_1", is_admin=False)
+
+    with pytest.raises(AgentRuntimeError, match="Model chưa sẵn sàng"):
+        async for _ in service.stream(
+            scope=scope,
+            system_prompt="sys",
+            history=[],
+            user_envelope="hi",
+        ):
+            pass
+
+
+async def test_harness_build_failure_error_is_provider_agnostic(tmp_path: Path) -> None:
+    cfg = LlmSettings(
+        provider="unknown-provider",
+        base_url="http://127.0.0.1:8001/v1",
+        model="google/gemma-4-31B-it",
+    )
+    service = HarnessService(HarnessSettings(llm=cfg, workspace=tmp_path), [])
+    with pytest.raises(ValueError, match="không được hỗ trợ"):
+        await service.get_agent()
+    with pytest.raises(AgentRuntimeError) as exc_info:
+        await service.get_agent()
+    assert "ollama" not in str(exc_info.value).lower()

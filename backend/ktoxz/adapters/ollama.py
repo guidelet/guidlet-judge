@@ -25,12 +25,23 @@ class OllamaProvider:
     """
 
     def __init__(
-        self, base_url: str, chat_model: str, *, retries: int = 2, client: httpx.AsyncClient | None = None
+        self,
+        base_url: str,
+        chat_model: str,
+        *,
+        retries: int = 2,
+        timeout_seconds: float = 120.0,
+        connect_timeout_seconds: float = 10.0,
+        check_timeout_seconds: float = 30.0,
+        client: httpx.AsyncClient | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.chat_model = chat_model
         self.retries = retries
-        self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=10.0))
+        self._check_timeout = check_timeout_seconds
+        self._client = client or httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_seconds, connect=connect_timeout_seconds)
+        )
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -89,7 +100,7 @@ class OllamaProvider:
                     "stream": False,
                     "options": {"num_predict": 1},
                 },
-                timeout=30.0,
+                timeout=self._check_timeout,
             )
         except httpx.HTTPError as e:
             log.warning("ollama_check_failed", error=str(e)[:160])

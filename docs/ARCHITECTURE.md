@@ -17,13 +17,14 @@
 │     ▲           AgentRuntime, Clock                                        │
 │     │                                                                      │
 │ adapters/       database (SQLAlchemy), testgen_judge + testgen_http        │
-│                 (httpx), ollama (httpx), octop_harness (octop SDK), clock   │
+│                 (httpx), ollama + openai_chat (httpx), llm_registry        │
+│                 (Strategy + Registry), octop_harness (octop SDK), clock    │
 │                                                                            │
 │ domain/         logic thuần: judging, lifecycle, titles, text_budget, scope │
 │ container.py    composition root, dựng adapter rồi truyền vào service       │
 └────────────────────────────────────────────────────────────────────────────┘
         │ HTTP                     │ HTTP                     │ SQL
-  TestcaseGenerator            Ollama                     Postgres
+  TestcaseGenerator         Ollama / vLLM (OpenAI)          Postgres
 ```
 
 Hai tiến trình dùng chung code:
@@ -73,6 +74,6 @@ Tool của agent lấy phạm vi quyền từ `current_scope` (ContextVar), khô
 |---|---|
 | Tool cho trợ lý | Thêm hàm `@tool` trong `services/agent_tools.build_tools` và đưa vào danh sách trả về. Tool chỉ đọc, lọc theo `_get_scope()` |
 | Dịch vụ chấm khác | Viết adapter cài `JudgeGateway` trong `adapters/` rồi nối vào `container.py` |
-| Model chat khác | Viết adapter cài `ChatModel` hoặc `AgentRuntime`. Khi có biến thể thứ hai thì thêm Strategy + Registry chọn bằng cấu hình (A4, A10) |
+| Model chat khác | Viết adapter cài `ChatModel` và hàm dựng `ProviderConfig`, rồi đăng ký thêm mục mới vào `adapters/llm_registry.LLM_PROVIDERS` (Strategy + Registry, A4) |
 | Job nền mới | Kế thừa `domain.lifecycle.JobLifecycle` và cài `claim`, `execute`, `on_success`, `on_failure` |
 | Cấu hình mới | Thêm trường vào `config.Settings` (biến `KTOXZ_*`) và mô tả trong `.env.example` |

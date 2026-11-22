@@ -1,4 +1,4 @@
-"""Adapter Octop HarnessAgent + Ollama, chặn mọi tool hệ thống.
+"""Adapter Octop HarnessAgent kết hợp LLM qua registry, chặn mọi tool hệ thống.
 
 Chỉ đăng ký tool read-only của KtoxzJudge. Phát hiện lặp: cùng một tool + args
 gọi 3 lần thì dừng stream thay vì cháy recursion_limit.
@@ -7,14 +7,16 @@ gọi 3 lần thì dừng stream thay vì cháy recursion_limit.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 from langchain_core.tools import BaseTool
-from octop_harness import ChatRequest, HarnessAgent, HarnessAgentConfig, ModelConfig, ProviderConfig
+from octop_harness import ChatRequest, HarnessAgent, HarnessAgentConfig
 
+from ktoxz.adapters.llm_registry import LlmSettings, build_harness_provider_config
 from ktoxz.domain.scope import RunScope
 from ktoxz.errors import AgentRuntimeError
 from ktoxz.logging_setup import get_logger
@@ -24,6 +26,27 @@ from ktoxz.services.agent_tools import current_scope
 log = get_logger(__name__)
 
 LOOP_REPEAT_LIMIT = 3
+ReadinessCheck = Callable[[], Awaitable[bool]]
+
+_LLM_UNAVAILABLE_ERROR_NAMES: frozenset[str] = frozenset(
+    {
+        "APIConnectionError",
+        "APITimeoutError",
+        "OpenAIConnectionError",
+        "InternalServerError",
+        "ServiceUnavailableError",
+    }
+)
+
+
+def _is_llm_unavailable_error(exc: Exception) -> bool:
+    if isinstance(exc, (httpx.HTTPError, OSError)):
+        return True
+    if type(exc).__name__ in _LLM_UNAVAILABLE_ERROR_NAMES:
+        return True
+    status_code = getattr(exc, "status_code", None)
+    return isinstance(status_code, int) and status_code >= 500
+
 
 # Tool có sẵn của deepagents/octop đụng filesystem, shell, mạng, media, team: tắt hết.
 DISABLED_BUILTIN_TOOLS = frozenset(
@@ -53,8 +76,7 @@ DISABLED_BUILTIN_TOOLS = frozenset(
 
 @dataclass(frozen=True)
 class HarnessSettings:
-    ollama_base_url: str
-    chat_model: str
+    llm: LlmSettings
     workspace: Path
 
 
@@ -62,13 +84,21 @@ class HarnessService:
     """Cài port `AgentRuntime`; dựng HarnessAgent lười ở lần chạy đầu.
 
     Args:
-        settings: Model và workspace ảo của harness.
+        settings: Cấu hình LLM (dùng qua registry) và workspace ảo của harness.
         tools: Tool LangChain đã gắn phụ thuộc (xem `agent_tools.build_tools`).
+        readiness_check: Hàm kiểm trạng thái sẵn sàng của LLM trước khi stream (tùy chọn).
     """
 
-    def __init__(self, settings: HarnessSettings, tools: Sequence[BaseTool]) -> None:
+    def __init__(
+        self,
+        settings: HarnessSettings,
+        tools: Sequence[BaseTool],
+        *,
+        readiness_check: ReadinessCheck | None = None,
+    ) -> None:
         self._settings = settings
         self._tools = list(tools)
+        self._readiness_check = readiness_check
         self._agent: HarnessAgent | None = None
         self._lock = asyncio.Lock()
         self._build_attempted = False
@@ -83,33 +113,21 @@ class HarnessService:
             async with self._lock:
                 if self._agent is None:
                     if self._build_attempted:
-                        raise AgentRuntimeError("harness build trước đó thất bại — kiểm tra cấu hình Ollama")
+                        raise AgentRuntimeError(
+                            "Không dựng được agent runtime trước đó — kiểm tra cấu hình LLM"
+                        )
                     self._build_attempted = True
                     self._agent = await asyncio.to_thread(self._build_agent)
         return self._agent
 
     def _build_agent(self) -> HarnessAgent:
         s = self._settings
-        provider = ProviderConfig(
-            id="ollama",
-            base_url=f"{s.ollama_base_url.rstrip('/')}/v1",
-            api_key="ollama",
-            protocol="openai",
-            models=[
-                ModelConfig(
-                    id=s.chat_model,
-                    name=s.chat_model,
-                    max_input_tokens=128000,
-                    context_window=131072,
-                    max_output_tokens=8192,
-                )
-            ],
-        )
+        provider = build_harness_provider_config(s.llm)
         cfg = HarnessAgentConfig(
             name="ktoxzjudge",
             workspace_dir=str(s.workspace),
             providers=[provider],
-            default_model=f"ollama/{s.chat_model}",
+            default_model=f"{provider.id}/{s.llm.model}",
             # Không shell, không filesystem host: workspace ảo của harness thôi;
             # tools_disabled là tầng phòng thủ thứ hai.
             backend={"type": "filesystem", "root_dir": str(s.workspace)},
@@ -132,7 +150,7 @@ class HarnessService:
         )
         agent = HarnessAgent(cfg)
         agent.append_mcp_tools(self._tools)
-        log.info("harness_agent_built", model=s.chat_model)
+        log.info("harness_agent_built", provider=provider.id, model=s.llm.model)
         return agent
 
     @staticmethod
@@ -156,7 +174,15 @@ class HarnessService:
         user_envelope: str,
         recursion_limit: int | None = None,
     ) -> AsyncIterator[AgentEvent]:
-        """Chạy một lượt agent; yield sự kiện đã chuẩn hóa, kết thúc bằng `done`."""
+        """Chạy một lượt agent; yield sự kiện đã chuẩn hóa, kết thúc bằng `done`.
+
+        Raises:
+            AgentRuntimeError: model chưa sẵn sàng hoặc lỗi kết nối tới dịch vụ LLM.
+        """
+        if self._readiness_check is not None and not await self._readiness_check():
+            raise AgentRuntimeError(
+                f"Model chưa sẵn sàng ({self._settings.llm.model}) — vui lòng thử lại sau ít phút."
+            )
         agent = await self.get_agent()
         token = current_scope.set(scope)
         try:
@@ -173,30 +199,43 @@ class HarnessService:
             )
             seen_tool_calls: set[str] = set()
             call_counts: dict[str, int] = {}
-            async for chunk in agent.stream(req):
-                ev = map_chunk(chunk, seen_tool_calls)
-                if ev is None:
-                    continue
-                if ev.type == "tool_started":
-                    sig = f"{ev.data.get('name', '')}:{ev.data.get('args', '')}"
-                    call_counts[sig] = call_counts.get(sig, 0) + 1
-                    if call_counts[sig] >= LOOP_REPEAT_LIMIT:
-                        log.warning(
-                            "agent_loop_detected",
-                            thread=scope.thread_id,
-                            tool=ev.data.get("name"),
-                            signature=sig[:200],
-                        )
-                        yield AgentEvent(
-                            "tool_finished",
-                            {
-                                "tool_call_id": ev.data.get("tool_call_id"),
-                                "name": ev.data.get("name"),
-                                "result": "Lặp lại cùng một thao tác 3 lần — dừng để tránh vòng lặp.",
-                            },
-                        )
-                        break
-                yield ev
+            try:
+                async for chunk in agent.stream(req):
+                    ev = map_chunk(chunk, seen_tool_calls)
+                    if ev is None:
+                        continue
+                    if ev.type == "tool_started":
+                        sig = f"{ev.data.get('name', '')}:{ev.data.get('args', '')}"
+                        call_counts[sig] = call_counts.get(sig, 0) + 1
+                        if call_counts[sig] >= LOOP_REPEAT_LIMIT:
+                            log.warning(
+                                "agent_loop_detected",
+                                thread=scope.thread_id,
+                                tool=ev.data.get("name"),
+                                signature=sig[:200],
+                            )
+                            yield AgentEvent(
+                                "tool_finished",
+                                {
+                                    "tool_call_id": ev.data.get("tool_call_id"),
+                                    "name": ev.data.get("name"),
+                                    "result": "Lặp lại cùng một thao tác 3 lần — dừng để tránh vòng lặp.",
+                                },
+                            )
+                            break
+                    yield ev
+            except Exception as exc:  # noqa: BLE001 - đổi lỗi kết nối/5xx của SDK LLM thành lỗi domain rõ ràng (E2)
+                if _is_llm_unavailable_error(exc):
+                    log.warning(
+                        "harness_llm_unavailable",
+                        provider=self._settings.llm.provider,
+                        model=self._settings.llm.model,
+                        error=str(exc)[:200],
+                    )
+                    raise AgentRuntimeError(
+                        f"Model chưa sẵn sàng ({self._settings.llm.model}) — không kết nối được dịch vụ LLM."
+                    ) from exc
+                raise
             yield AgentEvent("done", {})
         finally:
             current_scope.reset(token)

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal, Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -41,8 +42,20 @@ class Settings(BaseSettings):
     database_url: str
 
     # --- Dịch vụ ngoài ---
-    ollama_base_url: str
-    chat_model: str
+    # Biến cũ giữ tương thích ngược khi `llm_provider=ollama` (không đổi tên biến đang dùng).
+    ollama_base_url: str = ""
+    chat_model: str = ""
+    llm_provider: Literal["ollama", "openai"] = "ollama"
+    llm_base_url: str = ""
+    llm_model: str = ""
+    llm_api_key: SecretStr = Field(default=SecretStr(""))
+    llm_context_window: int = Field(default=16384, ge=256)
+    llm_max_input_tokens: int = Field(default=12288, ge=1)
+    llm_max_output_tokens: int = Field(default=4096, ge=1)
+    llm_timeout_seconds: float = Field(default=120.0, gt=0.0, allow_inf_nan=False)
+    llm_connect_timeout_seconds: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
+    llm_check_timeout_seconds: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
+    llm_max_attempts: int = Field(default=2, ge=1)
     testgen_api_url: str
     testgen_api_key: str = ""
 
@@ -76,6 +89,36 @@ class Settings(BaseSettings):
         if cls.model_fields and len(v) < 8:
             raise ValueError("KTOXZ_ADMIN_PASSWORD phải tối thiểu 8 ký tự")
         return v
+
+    @model_validator(mode="after")
+    def _validate_llm_settings(self) -> Self:
+        if self.llm_max_input_tokens + self.llm_max_output_tokens > self.llm_context_window:
+            raise ValueError(
+                f"KTOXZ_LLM_MAX_INPUT_TOKENS ({self.llm_max_input_tokens}) + "
+                f"KTOXZ_LLM_MAX_OUTPUT_TOKENS ({self.llm_max_output_tokens}) "
+                f"phải <= KTOXZ_LLM_CONTEXT_WINDOW ({self.llm_context_window})"
+            )
+        if self.llm_provider == "ollama":
+            resolved_url = self.llm_base_url.strip() or self.ollama_base_url.strip()
+            resolved_model = self.llm_model.strip() or self.chat_model.strip()
+            if not resolved_url:
+                raise ValueError("Thiếu KTOXZ_LLM_BASE_URL (hoặc KTOXZ_OLLAMA_BASE_URL khi dùng ollama)")
+            if not resolved_model:
+                raise ValueError("Thiếu KTOXZ_LLM_MODEL (hoặc KTOXZ_CHAT_MODEL khi dùng ollama)")
+            self.llm_base_url = resolved_url
+            self.llm_model = resolved_model
+            self.ollama_base_url = resolved_url
+            self.chat_model = resolved_model
+        else:
+            resolved_url = self.llm_base_url.strip()
+            resolved_model = self.llm_model.strip()
+            if not resolved_url:
+                raise ValueError(f"Thiếu KTOXZ_LLM_BASE_URL khi dùng llm_provider={self.llm_provider}")
+            if not resolved_model:
+                raise ValueError(f"Thiếu KTOXZ_LLM_MODEL khi dùng llm_provider={self.llm_provider}")
+            self.llm_base_url = resolved_url
+            self.llm_model = resolved_model
+        return self
 
     @property
     def is_production(self) -> bool:

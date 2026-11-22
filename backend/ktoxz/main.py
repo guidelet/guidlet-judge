@@ -37,7 +37,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except SQLAlchemyError as e:
         # không chặn khởi động; run treo sẽ được chốt ở lần khởi động sau
         log.error("recover_stale_runs_failed", error=str(e)[:400])
-    log.info("api_started", env=s.app_env, model=s.chat_model, db=s.database_url.split("@")[-1])
+    log.info(
+        "api_started",
+        env=s.app_env,
+        llm_provider=s.llm_provider,
+        model=s.llm_model,
+        db=s.database_url.split("@")[-1],
+    )
     yield
     await container.aclose()
     log.info("api_stopped")

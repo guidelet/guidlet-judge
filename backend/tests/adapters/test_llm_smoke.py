@@ -9,6 +9,7 @@ Chạy thủ công trong khung 12:00-05:50 với biến môi trường đã đ�
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -46,7 +47,8 @@ def _smoke_llm_settings() -> LlmSettings:
 
 
 @pytest.mark.integration
-async def test_smoke_vllm_assistant_and_unavailable_error(tmp_path: Path) -> None:
+async def test_smoke_vllm_chat_and_unavailable(tmp_path: Path) -> None:
+    """Kiểm tra `check()`, hội thoại hỏi bài qua `OpenAIChatProvider`, `json_mode`, và lỗi cổng sai."""
     cfg = _smoke_llm_settings()
     chat = OpenAIChatProvider(
         cfg.base_url,
@@ -64,61 +66,45 @@ async def test_smoke_vllm_assistant_and_unavailable_error(tmp_path: Path) -> Non
         assert ready is True, f"Model {cfg.model} không sẵn sàng trên endpoint đã cấu hình"
 
         t1 = time.monotonic()
-        chat_reply = await chat.chat(
-            [{"role": "user", "content": "Trả lời đúng 1 câu tiếng Việt: 2 + 3 bằng mấy?"}],
+        reply = await chat.chat(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "Bạn là trợ lý KtoxzJudge. Dữ liệu bài trong hệ thống: "
+                        "[id=prb_tong_hai_so | Tổng hai số | 1000ms, 256MB | Cho a, b nguyên, in a + b]. "
+                        "Trả lời ngắn gọn tối đa 2 câu bằng tiếng Việt."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": "Bài Tổng hai số có giới hạn thời gian bao nhiêu và yêu cầu in gì?",
+                },
+            ],
             temperature=0.0,
-            max_tokens=64,
+            max_tokens=128,
         )
         chat_elapsed = time.monotonic() - t1
-        assert "5" in chat_reply
+        assert reply.strip()
+        assert "1000" in reply
         assert chat.last_response_model == cfg.model
 
-        # Hội thoại trợ lý thật qua HarnessService có tool read-only của KtoxzJudge
-        @tool
-        async def list_problems() -> str:
-            """Liệt kê danh sách bài toán đang có trong hệ thống KtoxzJudge."""
-            return "- id=prb_tong_hai_so | slug=tong-hai-so | Tiêu đề: Tổng hai số (1000ms, 256MB)"
-
-        @tool
-        async def get_problem(problem_id: str) -> str:
-            """Đọc đề bài toán theo problem_id (không lộ input ẩn)."""
-            if problem_id in ("prb_tong_hai_so", "tong-hai-so"):
-                return (
-                    "Tiêu đề: Tổng hai số\n"
-                    "Giới hạn: 1000ms, 256MB\n"
-                    "Đề bài: Cho hai số nguyên a và b (-10^9 <= a, b <= 10^9). Hãy in ra tổng a + b."
-                )
-            return "Không tìm thấy bài toán."
-
-        harness = HarnessService(
-            HarnessSettings(llm=cfg, workspace=tmp_path / "harness"),
-            [list_problems, get_problem],
-            readiness_check=chat.check,
-        )
-        scope = RunScope(run_id="run_smoke", user_id="usr_smoke", thread_id="thd_smoke", is_admin=False)
-        tokens: list[str] = []
-        tools_used: list[str] = []
         t2 = time.monotonic()
-        try:
-            async for ev in harness.stream(
-                scope=scope,
-                system_prompt=(
-                    "Bạn là trợ lý KtoxzJudge. Dùng công cụ để tra cứu bài toán và trả lời ngắn gọn (<= 3 câu) "
-                    "bằng tiếng Việt."
-                ),
-                history=[],
-                user_envelope="Hệ thống đang có bài Tổng hai số không? Cho biết giới hạn thời gian và yêu cầu chính.",
-                recursion_limit=10,
-            ):
-                if ev.type == "token":
-                    tokens.append(str(ev.data.get("text", "")))
-                elif ev.type == "tool_started":
-                    tools_used.append(str(ev.data.get("name", "")))
-        finally:
-            await harness.close()
-        harness_elapsed = time.monotonic() - t2
-        assistant_reply = "".join(tokens).strip()
-        assert assistant_reply, "Trợ lý không trả nội dung"
+        json_reply = await chat.chat(
+            [
+                {
+                    "role": "system",
+                    "content": 'Trả về đúng một JSON object có khóa "title" (tối đa 6 từ tiếng Việt).',
+                },
+                {"role": "user", "content": "Hỏi giới hạn thời gian bài Tổng hai số"},
+            ],
+            temperature=0.0,
+            max_tokens=64,
+            json_mode=True,
+        )
+        json_elapsed = time.monotonic() - t2
+        parsed = json.loads(json_reply)
+        assert isinstance(parsed, dict) and isinstance(parsed.get("title"), str)
 
         # Trỏ sai cổng (giả lập vLLM chưa lên) → báo lỗi rõ, không treo
         bad_url = os.environ.get("KTOXZ_LLM_UNAVAILABLE_URL", "http://127.0.0.1:19999/v1")
@@ -140,6 +126,7 @@ async def test_smoke_vllm_assistant_and_unavailable_error(tmp_path: Path) -> Non
             check_timeout_seconds=bad_cfg.check_timeout_seconds,
             max_attempts=bad_cfg.max_attempts,
         )
+        scope = RunScope(run_id="run_smoke", user_id="usr_smoke", thread_id="thd_smoke", is_admin=False)
         try:
             t3 = time.monotonic()
             assert await bad_chat.check() is False
@@ -149,7 +136,7 @@ async def test_smoke_vllm_assistant_and_unavailable_error(tmp_path: Path) -> Non
 
             bad_harness = HarnessService(
                 HarnessSettings(llm=bad_cfg, workspace=tmp_path / "harness_bad"),
-                [list_problems],
+                [],
                 readiness_check=bad_chat.check,
             )
             with pytest.raises(AgentRuntimeError, match="Model chưa sẵn sàng") as harness_err:
@@ -166,11 +153,79 @@ async def test_smoke_vllm_assistant_and_unavailable_error(tmp_path: Path) -> Non
 
         print(
             f"\nSMOKE VLLM OK: model_id={chat.last_response_model} "
-            f"check={check_elapsed:.2f}s chat={chat_elapsed:.2f}s "
-            f"assistant={harness_elapsed:.2f}s tools={tools_used} "
-            f"reply_preview={assistant_reply[:160]!r}\n"
+            f"check={check_elapsed:.2f}s chat={chat_elapsed:.2f}s json_mode={json_elapsed:.2f}s "
+            f"title={parsed.get('title')!r} reply_preview={reply.strip()[:160]!r}\n"
             f"SMOKE UNAVAILABLE OK ({unavailable_elapsed:.2f}s): "
             f"chat_err={str(chat_err.value)[:120]!r} harness_err={str(harness_err.value)!r}"
         )
     finally:
         await chat.close()
+
+
+@pytest.mark.integration
+async def test_smoke_vllm_harness_with_tools(tmp_path: Path) -> None:
+    """Hội thoại đầy đủ qua `HarnessService` có tool read-only (cần vLLM bật `--enable-auto-tool-choice`)."""
+    cfg = _smoke_llm_settings()
+    chat = OpenAIChatProvider(
+        cfg.base_url,
+        cfg.model,
+        api_key=cfg.api_key,
+        timeout_seconds=cfg.timeout_seconds,
+        connect_timeout_seconds=cfg.connect_timeout_seconds,
+        check_timeout_seconds=cfg.check_timeout_seconds,
+        max_attempts=cfg.max_attempts,
+    )
+
+    @tool
+    async def list_problems() -> str:
+        """Liệt kê danh sách bài toán đang có trong hệ thống KtoxzJudge."""
+        return "- id=prb_tong_hai_so | slug=tong-hai-so | Tiêu đề: Tổng hai số (1000ms, 256MB)"
+
+    @tool
+    async def get_problem(problem_id: str) -> str:
+        """Đọc đề bài toán theo problem_id (không lộ input ẩn)."""
+        if problem_id in ("prb_tong_hai_so", "tong-hai-so"):
+            return (
+                "Tiêu đề: Tổng hai số\n"
+                "Giới hạn: 1000ms, 256MB\n"
+                "Đề bài: Cho hai số nguyên a và b (-10^9 <= a, b <= 10^9). Hãy in ra tổng a + b."
+            )
+        return "Không tìm thấy bài toán."
+
+    harness = HarnessService(
+        HarnessSettings(llm=cfg, workspace=tmp_path / "harness"),
+        [list_problems, get_problem],
+        readiness_check=chat.check,
+    )
+    scope = RunScope(
+        run_id="run_smoke_tools", user_id="usr_smoke", thread_id="thd_smoke_tools", is_admin=False
+    )
+    tokens: list[str] = []
+    tools_used: list[str] = []
+    t0 = time.monotonic()
+    try:
+        async for ev in harness.stream(
+            scope=scope,
+            system_prompt=(
+                "Bạn là trợ lý KtoxzJudge. Dùng công cụ để tra cứu bài toán và trả lời ngắn gọn (<= 3 câu) "
+                "bằng tiếng Việt."
+            ),
+            history=[],
+            user_envelope="Hệ thống đang có bài Tổng hai số không? Cho biết giới hạn thời gian và yêu cầu chính.",
+            recursion_limit=10,
+        ):
+            if ev.type == "token":
+                tokens.append(str(ev.data.get("text", "")))
+            elif ev.type == "tool_started":
+                tools_used.append(str(ev.data.get("name", "")))
+    finally:
+        await harness.close()
+        await chat.close()
+
+    elapsed = time.monotonic() - t0
+    reply = "".join(tokens).strip()
+    assert reply, "Trợ lý không trả nội dung"
+    print(
+        f"\nSMOKE HARNESS OK: model_id={cfg.model} elapsed={elapsed:.2f}s "
+        f"tools={tools_used} reply_preview={reply[:160]!r}"
+    )

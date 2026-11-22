@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +49,17 @@ class Settings(BaseSettings):
     # --- Giới hạn chấm bài ---
     max_source_bytes: int = 256 * 1024
     judge_poll_ms: int = 500
+    judge_languages_timeout_seconds: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
+    judge_languages_attempts: int = Field(default=3, ge=1)
+    judge_connect_timeout_seconds: float = Field(default=10.0, gt=0.0, allow_inf_nan=False)
+    judge_evaluate_min_timeout_seconds: float = Field(default=900.0, gt=0.0, allow_inf_nan=False)
+    judge_evaluate_base_timeout_seconds: float = Field(default=120.0, ge=0.0, allow_inf_nan=False)
+    judge_evaluate_per_test_overhead_seconds: float = Field(default=75.0, ge=0.0, allow_inf_nan=False)
+    judge_busy_max_attempts: int = Field(default=30, ge=1)
+    judge_busy_max_wait_seconds: float = Field(default=300.0, ge=0.0, allow_inf_nan=False)
+    judge_retry_after_default_seconds: float = Field(default=2.0, gt=0.0, allow_inf_nan=False)
+    judge_max_test_bytes: int = Field(default=16 * 1024 * 1024, ge=1)
+    judge_max_request_bytes: int = Field(default=64 * 1024 * 1024, ge=1)
 
     # --- Giới hạn harness assistant (F6) ---
     max_tool_steps: int = 100  # recursion_limit

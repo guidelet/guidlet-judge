@@ -83,11 +83,12 @@ class JudgeWorker(JobLifecycle[JudgeJob, str]):
         """Chấm submission của job và ghi kết quả trong cùng một giao dịch.
 
         Returns:
-            Verdict tổng (AC, WA, RE, TLE, CE).
+            Verdict tổng (AC, WA, RE, TLE, CE, MLE, OLE).
 
         Raises:
             SubmissionNotJudgeable: submission không tồn tại hoặc bài chưa có testcase.
-            JudgeUnavailable: dịch vụ chấm lỗi.
+            JudgeUnavailable: dịch vụ chấm lỗi hạ tầng hoặc trả dữ liệu sai định dạng.
+            JudgeRequestError: yêu cầu chấm không hợp lệ hoặc vượt giới hạn kích thước.
         """
         async with self._db.session_scope() as db:
             r = await db.execute(

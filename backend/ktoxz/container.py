@@ -15,7 +15,7 @@ from ktoxz.adapters.database import Database
 from ktoxz.adapters.octop_harness import HarnessService, HarnessSettings
 from ktoxz.adapters.ollama import OllamaProvider
 from ktoxz.adapters.testgen_http import TestgenClient
-from ktoxz.adapters.testgen_judge import TestgenJudgeClient
+from ktoxz.adapters.testgen_judge import JudgeClientSettings, TestgenJudgeClient
 from ktoxz.config import Settings
 from ktoxz.ports import ChatModel, JudgeGateway, TestgenGateway
 from ktoxz.services.agent_tools import build_tools
@@ -63,7 +63,11 @@ def build_worker_container(settings: Settings) -> WorkerContainer:
     return WorkerContainer(
         settings=settings,
         database=Database(settings.database_url),
-        judge=TestgenJudgeClient(settings.testgen_api_url, settings.testgen_api_key),
+        judge=TestgenJudgeClient(
+            settings.testgen_api_url,
+            settings.testgen_api_key,
+            config=JudgeClientSettings.from_settings(settings),
+        ),
     )
 
 
@@ -84,7 +88,11 @@ def build_app_container(settings: Settings) -> AppContainer:
     return AppContainer(
         settings=settings,
         database=database,
-        judge=TestgenJudgeClient(settings.testgen_api_url, settings.testgen_api_key),
+        judge=TestgenJudgeClient(
+            settings.testgen_api_url,
+            settings.testgen_api_key,
+            config=JudgeClientSettings.from_settings(settings),
+        ),
         testgen=testgen,
         chat_model=chat_model,
         harness=harness,

@@ -26,7 +26,11 @@ class JudgeTest:
 
 
 class JudgeGateway(Protocol):
-    """Chấm bài qua dịch vụ ngoài. Lỗi kết nối/định dạng ném `JudgeUnavailable`."""
+    """Chấm bài qua dịch vụ ngoài.
+
+    Lỗi hạ tầng/giao thức ném `JudgeUnavailable`; request sai hoặc vượt giới hạn kích thước
+    ném `JudgeRequestError` (hoặc lớp con `JudgePayloadTooLarge`).
+    """
 
     async def languages(self) -> list[dict[str, str]]: ...
 

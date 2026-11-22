@@ -29,7 +29,26 @@ class ApiError(HTTPException, KtoxzError):
 
 
 class JudgeUnavailable(KtoxzError):
-    """Dịch vụ chấm (TestcaseGenerator) không kết nối được hoặc trả kết quả sai định dạng."""
+    """Dịch vụ chấm (TestcaseGenerator) lỗi hạ tầng, quá hạn chờ hoặc trả kết quả sai định dạng."""
+
+
+class JudgeRequestError(KtoxzError):
+    """Yêu cầu chấm không hợp lệ phía bài/request (400/413/422 hoặc vi phạm giới hạn client).
+
+    Không phải lỗi hạ tầng: không thử lại và không trộn với `JudgeUnavailable`.
+
+    Args:
+        message: Mô tả nguyên nhân.
+        status_code: Mã HTTP từ dịch vụ chấm nếu lỗi xảy ra phía server, hoặc None nếu chặn ở client.
+    """
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class JudgePayloadTooLarge(JudgeRequestError):
+    """Payload chấm vượt giới hạn kích thước mỗi test hoặc toàn request."""
 
 
 class TestgenUnavailable(KtoxzError):

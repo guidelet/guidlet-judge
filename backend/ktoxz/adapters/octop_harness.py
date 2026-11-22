@@ -140,9 +140,8 @@ class HarnessService:
             acp_delegate_enabled=False,
             pii_enabled=False,
             tool_guard_enabled=True,
-            # octop khai báo Literal['en','zh']; giữ 'vi' như hành vi đang chạy (R1).
-            # Nhánh harness_v1 đang đổi sang 'en': đó là quyết định tính năng, không thuộc refactor.
-            language="vi",  # type: ignore[arg-type]
+            # octop-harness 1.0.5 chỉ chấp nhận 'en' hoặc 'zh' (trả lời tiếng Việt điều khiển qua SYSTEM_PROMPT).
+            language="en",
             todos_enabled=True,
             skills_dir=None,
             subagents_auto_load=False,

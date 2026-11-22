@@ -179,6 +179,28 @@ async def test_harness_fails_fast_with_clear_message_when_model_not_ready(tmp_pa
             pass
 
 
+async def test_harness_builds_agent_from_registry_without_hardcoded_ollama(tmp_path: Path) -> None:
+    cfg = LlmSettings(
+        provider="openai",
+        base_url="http://127.0.0.1:8001/v1",
+        model="google/gemma-4-31B-it",
+        api_key=SecretStr("vllm-key"),
+        context_window=16384,
+        max_input_tokens=12288,
+        max_output_tokens=4096,
+    )
+    service = HarnessService(HarnessSettings(llm=cfg, workspace=tmp_path), [])
+    agent = await service.get_agent()
+    try:
+        assert agent.config.default_model == "openai/google/gemma-4-31B-it"
+        assert len(agent.config.providers) == 1
+        assert agent.config.providers[0].id == "openai"
+        assert agent.config.providers[0].base_url == "http://127.0.0.1:8001/v1"
+        assert agent.config.providers[0].models[0].context_window == 16384
+    finally:
+        await service.close()
+
+
 async def test_harness_build_failure_error_is_provider_agnostic(tmp_path: Path) -> None:
     cfg = LlmSettings(
         provider="unknown-provider",

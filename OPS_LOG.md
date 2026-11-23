@@ -33,3 +33,20 @@
   - Chat thường qua vLLM từ container `ktoxzjudge-backend`: `model=google/gemma-4-31B-it`, `0.64s`, trả lời `"2 + 3 bằng 5."`
   - Trợ lý có tool (`run_a90e72f2c11547e29afbfa627b73ab64`): `status=completed`, `18.83s`, gọi `search_statements` → `get_problem` (đều `finished`), `usage={input_tokens: 6587, output_tokens: 122}`, trả đúng giới hạn `1000ms` và yêu cầu tính tổng `a + b`
   - `docker stats --no-stream`: tổng CPU 4 container `1.25%` (`postgres 0.26%`, `backend 0.28%`, `worker 0.71%`, `web 0.00%`); `nvidia-smi` không có process của KtoxzJudge
+
+## 2026-11-23T12:00:31Z — Cập nhật bước 3b (lọc kênh suy nghĩ Gemma 4, giữ tóm tắt hội thoại, bỏ khóa `ollama` ở `/api/ready`)
+
+- **Commit deploy:** `3edcb6f3a8f7ce9715cb96022c3a0df3273e0bb5`
+- **Docker image ID mới (`ktoxzjudge-backend:local`):** `sha256:ed5d30096a57654c9920e0f02d17823876e4f6bb201021834e026f6666626ecb`
+- **Thay đổi:**
+  - Lọc khối `<|channel>thought ... <channel|>` dùng chung ở adapter (`thought_filter.py`) cho cả `HarnessService.stream` và `OpenAIChatProvider.chat`.
+  - Thay `_FilteredToolsMiddleware` bằng `_ToolFilteringSummarizationMiddleware(SummarizationMiddleware)` (lọc 16 tool bị tắt trước khi đếm ngân sách, giữ nguyên tóm tắt theo ngưỡng `KTOXZ_LLM_MAX_INPUT_TOKENS`, không số cứng).
+  - Bỏ khóa `"ollama"` khỏi `/api/ready` (chỉ giữ `checks.llm`).
+- **Kết quả smoke thật (`2026-11-23T12:00Z–12:02Z`, thread `thd_aa9ef4c1830a42679fb5cb682ab014a0`):**
+  - `GET http://127.0.0.1:8084/api/ready` → `200`: `{"ready":true,"checks":{"database":true,"llm":{"ready":true,"provider":"openai","model":"google/gemma-4-31B-it"},"testgen":true}}`
+  - Tiêu đề tự sinh sau lượt 1 (`thread_autotitled`): `'Thông tin bài Tổng hai số'` (không chứa thẻ kênh suy nghĩ).
+  - Hội thoại 12 lượt liên tiếp (24 messages): **12/12 `completed`**, `0` lần lộ `<|channel>`, tool (`search_statements`, `get_problem`, `list_submissions`, `get_queue_status`, `get_submission_result`, `list_problems`) hoạt động bình thường.
+  - Tóm tắt tự động chạy 2 lần ở `ctx=8192`:
+    - `2026-11-23T12:01:31Z`: `harness_summarization_triggered cutoff_index=47` (lượt 6 → lượt 7 `input_tokens` giảm còn `3836`)
+    - `2026-11-23T12:02:22Z`: `harness_summarization_triggered cutoff_index=95` (lượt 9 → lượt 10 `input_tokens` giảm còn `3759`)
+  - `docker stats --no-stream`: `postgres 0.22%`, `backend 0.27%`, `worker 0.71%`, `web 0.00%`; `nvidia-smi` không có process của KtoxzJudge.

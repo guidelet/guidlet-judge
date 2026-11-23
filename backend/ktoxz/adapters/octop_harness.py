@@ -109,6 +109,9 @@ class _ToolFilteringSummarizationMiddleware(SummarizationMiddleware):
     từ `model.profile['max_input_tokens']` (đọc từ `KTOXZ_LLM_MAX_INPUT_TOKENS`).
     """
 
+    # Giữ đúng tên slot để deepagents._apply_custom_middleware thay thế in-place thay vì chồng 2 lớp.
+    name = "SummarizationMiddleware"
+
     def __init__(self, *args: Any, disabled_tools: frozenset[str], **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._disabled_tools = disabled_tools

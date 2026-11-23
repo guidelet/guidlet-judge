@@ -264,6 +264,7 @@ async def test_harness_keeps_summarization_middleware_and_filters_disabled_tools
         assert len(summarizers) == 1
         mw = summarizers[0]
         assert isinstance(mw, _ToolFilteringSummarizationMiddleware)
+        assert mw.name == "SummarizationMiddleware"
         # Ngưỡng đọc từ profile max_input_tokens (fraction-based), không số cứng.
         assert mw._lc_helper.trigger == ("fraction", 0.85)
         assert mw._lc_helper.keep == ("fraction", 0.10)

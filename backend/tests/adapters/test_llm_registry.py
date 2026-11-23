@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from deepagents.middleware.summarization import SummarizationMiddleware
+from langchain_core.tools import tool
 from pydantic import SecretStr, ValidationError
 
 from ktoxz.adapters.llm_registry import (
@@ -14,12 +17,19 @@ from ktoxz.adapters.llm_registry import (
     build_harness_provider_config,
     get_llm_provider,
 )
-from ktoxz.adapters.octop_harness import HarnessService, HarnessSettings
+from ktoxz.adapters.octop_harness import (
+    DISABLED_BUILTIN_TOOLS,
+    HarnessService,
+    HarnessSettings,
+    _ToolFilteringSummarizationMiddleware,
+    map_chunk,
+)
 from ktoxz.adapters.ollama import OllamaProvider
 from ktoxz.adapters.openai_chat import OpenAIChatProvider
 from ktoxz.config import Settings
 from ktoxz.domain.scope import RunScope
 from ktoxz.errors import AgentRuntimeError
+from ktoxz.routers.misc import ready as ready_endpoint
 
 
 def _base_settings_kwargs(**overrides: Any) -> dict[str, Any]:
@@ -197,6 +207,12 @@ async def test_harness_builds_agent_from_registry_without_hardcoded_ollama(tmp_p
         assert agent.config.providers[0].id == "openai"
         assert agent.config.providers[0].base_url == "http://127.0.0.1:8001/v1"
         assert agent.config.providers[0].models[0].context_window == 16384
+        assert {
+            "read_env_file",
+            "write_env_file",
+            "desktop_screenshot",
+            "write_todos",
+        } <= DISABLED_BUILTIN_TOOLS
     finally:
         await service.close()
 
@@ -213,3 +229,104 @@ async def test_harness_build_failure_error_is_provider_agnostic(tmp_path: Path) 
     with pytest.raises(AgentRuntimeError) as exc_info:
         await service.get_agent()
     assert "ollama" not in str(exc_info.value).lower()
+
+
+def test_map_chunk_ignores_streamed_tool_arg_deltas_without_name() -> None:
+    seen: set[str] = set()
+    first = map_chunk({"type": "tool_call_chunk", "id": "call_1", "name": "get_problem", "args": ""}, seen)
+    delta = map_chunk({"type": "tool_call_chunk", "id": None, "name": None, "args": '{"id":"p1"}'}, seen)
+    dup = map_chunk({"type": "tool_call_chunk", "id": "call_1", "name": "get_problem", "args": "{}"}, seen)
+    assert first is not None and first.type == "tool_started" and first.data["name"] == "get_problem"
+    assert delta is None
+    assert dup is None
+
+
+async def test_harness_keeps_summarization_middleware_and_filters_disabled_tools(tmp_path: Path) -> None:
+    @tool
+    async def list_problems() -> str:
+        """Liệt kê bài toán."""
+        return "ok"
+
+    cfg = LlmSettings(
+        provider="openai",
+        base_url="http://127.0.0.1:8001/v1",
+        model="google/gemma-4-31B-it",
+        api_key=SecretStr("vllm-key"),
+        context_window=8192,
+        max_input_tokens=6144,
+        max_output_tokens=2048,
+    )
+    service = HarnessService(HarnessSettings(llm=cfg, workspace=tmp_path), [list_problems])
+    agent = await service.get_agent()
+    try:
+        middlewares = list(agent.config.middleware or [])
+        summarizers = [m for m in middlewares if isinstance(m, SummarizationMiddleware)]
+        assert len(summarizers) == 1
+        mw = summarizers[0]
+        assert isinstance(mw, _ToolFilteringSummarizationMiddleware)
+        assert mw.name == "SummarizationMiddleware"
+        # Ngưỡng đọc từ profile max_input_tokens (fraction-based), không số cứng.
+        assert mw._lc_helper.trigger == ("fraction", 0.85)
+        assert mw._lc_helper.keep == ("fraction", 0.10)
+        assert mw._lc_helper.trim_tokens_to_summarize == 3072
+        assert mw._truncate_args_trigger == ("fraction", 0.85)
+        assert mw._truncate_args_keep == ("fraction", 0.10)
+        assert isinstance(mw._lc_helper.model.profile, dict)
+        assert mw._lc_helper.model.profile["max_input_tokens"] == 6144
+        assert mw._lc_helper.model.profile["context_window"] == 8192
+
+        # Lọc bỏ toàn bộ DISABLED_BUILTIN_TOOLS, giữ lại tool read-only của KtoxzJudge.
+        fake_tools = [{"type": "function", "function": {"name": n}} for n in sorted(DISABLED_BUILTIN_TOOLS)]
+        fake_tools.append(list_problems)
+        captured: dict[str, Any] = {}
+
+        class FakeReq:
+            tools = fake_tools
+
+            def override(self, **kwargs: Any) -> Any:
+                captured.update(kwargs)
+                return self
+
+        mw._filter_tools(FakeReq())  # type: ignore[arg-type] - kiểm tra trực tiếp hàm lọc tool (T3)
+        remaining = captured["tools"]
+        assert remaining == [list_problems]
+    finally:
+        await service.close()
+
+
+async def test_ready_endpoint_exposes_llm_without_legacy_ollama_key() -> None:
+    class FakeConn:
+        async def __aenter__(self) -> FakeConn:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def execute(self, _: object) -> None:
+            return None
+
+    class FakeEngine:
+        def connect(self) -> FakeConn:
+            return FakeConn()
+
+    class FakeChat:
+        async def check(self) -> bool:
+            return True
+
+    class FakeJudge:
+        async def languages(self) -> list[dict[str, str]]:
+            return [{"id": "cpp20", "name": "C++20"}]
+
+    fake_container = SimpleNamespace(
+        database=SimpleNamespace(engine=FakeEngine()),
+        chat_model=FakeChat(),
+        judge=FakeJudge(),
+        settings=SimpleNamespace(llm_provider="openai", llm_model="google/gemma-4-31B-it"),
+    )
+    payload = await ready_endpoint(fake_container)  # type: ignore[arg-type] - container giả cho unit test (T3)
+    checks = payload["checks"]
+    assert isinstance(checks, dict)
+    assert "ollama" not in checks
+    assert checks["llm"] == {"ready": True, "provider": "openai", "model": "google/gemma-4-31B-it"}
+    assert checks["database"] is True
+    assert checks["testgen"] is True

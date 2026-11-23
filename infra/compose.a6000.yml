@@ -1,0 +1,128 @@
+# Triển khai KtoxzJudge trên A6000 (chỉ CPU, mọi cổng bind 127.0.0.1, systemd điều khiển bật/tắt).
+# Cách chạy thủ công: docker compose -f infra/compose.a6000.yml --env-file .env up -d --build
+# backend/worker/web dùng network_mode: host để tới testgen (127.0.0.1:8010) và vLLM (Tailscale 100.100.88.46:8001),
+# đồng thời mọi tiến trình đều bind cứng trên 127.0.0.1 (V5, D22.9).
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ktoxzjudge-postgres
+    cpus: "${KTOXZ_POSTGRES_CPUS:-1.0}"
+    mem_limit: 1g
+    environment:
+      POSTGRES_USER: "${KTOXZ_POSTGRES_USER:?KTOXZ_POSTGRES_USER is required}"
+      POSTGRES_PASSWORD: "${KTOXZ_POSTGRES_PASSWORD:?KTOXZ_POSTGRES_PASSWORD is required}"
+      POSTGRES_DB: "${KTOXZ_POSTGRES_DB:?KTOXZ_POSTGRES_DB is required}"
+    ports:
+      - "127.0.0.1:${KTOXZ_POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - "${KTOXZ_DATA_ROOT:?KTOXZ_DATA_ROOT is required}/pgdata:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: "no"
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    image: ktoxzjudge-backend:local
+    container_name: ktoxzjudge-backend
+    network_mode: host
+    cpus: "${KTOXZ_BACKEND_CPUS:-1.0}"
+    mem_limit: 1g
+    user: "${KTOXZ_UID:-1001}:${KTOXZ_GID:-1001}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      HOME: /tmp
+      KTOXZ_API_HOST: "127.0.0.1"
+      KTOXZ_API_PORT: "${KTOXZ_API_PORT:-8084}"
+      KTOXZ_DATA_DIR: /data
+      KTOXZ_DATABASE_URL: "${KTOXZ_DATABASE_URL:?KTOXZ_DATABASE_URL is required}"
+      KTOXZ_ADMIN_PASSWORD: "${KTOXZ_ADMIN_PASSWORD:?KTOXZ_ADMIN_PASSWORD is required}"
+      KTOXZ_TESTGEN_API_URL: "${KTOXZ_TESTGEN_API_URL:-http://127.0.0.1:8010}"
+      KTOXZ_TESTGEN_API_KEY: "${KTOXZ_TESTGEN_API_KEY:?KTOXZ_TESTGEN_API_KEY is required}"
+      KTOXZ_LLM_PROVIDER: "${KTOXZ_LLM_PROVIDER:-openai}"
+      KTOXZ_LLM_BASE_URL: "${KTOXZ_LLM_BASE_URL:?KTOXZ_LLM_BASE_URL is required}"
+      KTOXZ_LLM_MODEL: "${KTOXZ_LLM_MODEL:?KTOXZ_LLM_MODEL is required}"
+      KTOXZ_LLM_API_KEY: "${KTOXZ_LLM_API_KEY:?KTOXZ_LLM_API_KEY is required}"
+    volumes:
+      - "${KTOXZ_DATA_ROOT:?KTOXZ_DATA_ROOT is required}/app:/data"
+    command:
+      - sh
+      - -c
+      - exec uvicorn ktoxz.main:app --host 127.0.0.1 --port "$${KTOXZ_API_PORT}"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"KTOXZ_API_PORT\", \"8084\")}/healthz', timeout=3)"
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: "no"
+
+  worker:
+    image: ktoxzjudge-backend:local
+    container_name: ktoxzjudge-worker
+    network_mode: host
+    cpus: "${KTOXZ_WORKER_CPUS:-0.5}"
+    mem_limit: 512m
+    user: "${KTOXZ_UID:-1001}:${KTOXZ_GID:-1001}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      HOME: /tmp
+      KTOXZ_DATA_DIR: /data
+      KTOXZ_DATABASE_URL: "${KTOXZ_DATABASE_URL:?KTOXZ_DATABASE_URL is required}"
+      KTOXZ_ADMIN_PASSWORD: "${KTOXZ_ADMIN_PASSWORD:?KTOXZ_ADMIN_PASSWORD is required}"
+      KTOXZ_TESTGEN_API_URL: "${KTOXZ_TESTGEN_API_URL:-http://127.0.0.1:8010}"
+      KTOXZ_TESTGEN_API_KEY: "${KTOXZ_TESTGEN_API_KEY:?KTOXZ_TESTGEN_API_KEY is required}"
+      KTOXZ_LLM_PROVIDER: "${KTOXZ_LLM_PROVIDER:-openai}"
+      KTOXZ_LLM_BASE_URL: "${KTOXZ_LLM_BASE_URL:?KTOXZ_LLM_BASE_URL is required}"
+      KTOXZ_LLM_MODEL: "${KTOXZ_LLM_MODEL:?KTOXZ_LLM_MODEL is required}"
+      KTOXZ_LLM_API_KEY: "${KTOXZ_LLM_API_KEY:?KTOXZ_LLM_API_KEY is required}"
+    volumes:
+      - "${KTOXZ_DATA_ROOT:?KTOXZ_DATA_ROOT is required}/app:/data"
+    command:
+      - python
+      - -m
+      - ktoxz.services.worker
+    restart: "no"
+
+  web:
+    build:
+      context: ../web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_PLATFORM_API_URL: "${NEXT_PUBLIC_PLATFORM_API_URL:-}"
+        NEXT_PUBLIC_TESTGEN_API_URL: "${NEXT_PUBLIC_TESTGEN_API_URL:-/api/testgen}"
+    image: ktoxzjudge-web:local
+    container_name: ktoxzjudge-web
+    network_mode: host
+    cpus: "${KTOXZ_WEB_CPUS:-0.5}"
+    mem_limit: 512m
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "127.0.0.1"
+      PORT: "${KTOXZ_WEB_PORT:-3001}"
+      TESTGEN_API_URL: "${KTOXZ_TESTGEN_API_URL:-http://127.0.0.1:8010}"
+      TESTGEN_API_KEY: "${KTOXZ_TESTGEN_API_KEY:?KTOXZ_TESTGEN_API_KEY is required}"
+    command:
+      - sh
+      - -c
+      - exec ./node_modules/.bin/next start -H 127.0.0.1 -p "$${PORT}"
+    restart: "no"

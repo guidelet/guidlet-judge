@@ -1,18 +1,20 @@
+# Postgres cho môi trường dev local (không viết cứng mật khẩu, chỉ bind 127.0.0.1).
+# Cách chạy: docker compose -f infra/docker-compose.yml --env-file .env up -d
 services:
   postgres:
     image: postgres:17-alpine
     container_name: ktoxzjudge-postgres
     environment:
-      POSTGRES_USER: ktoxzjudge
-      POSTGRES_PASSWORD: ktoxzjudge
-      POSTGRES_DB: ktoxzjudge
+      POSTGRES_USER: "${KTOXZ_POSTGRES_USER:-ktoxzjudge}"
+      POSTGRES_PASSWORD: "${KTOXZ_POSTGRES_PASSWORD:?KTOXZ_POSTGRES_PASSWORD is required}"
+      POSTGRES_DB: "${KTOXZ_POSTGRES_DB:-ktoxzjudge}"
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${KTOXZ_POSTGRES_PORT:-5433}:5432"
     volumes:
       - ktoxzjudge-pgdata:/var/lib/postgresql/data
       - ./initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ktoxzjudge -d ktoxzjudge"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 3s
       retries: 12

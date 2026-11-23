@@ -36,8 +36,6 @@ async def ready(container: AppContainer = Depends(get_container)) -> dict[str, o
         "provider": container.settings.llm_provider,
         "model": container.settings.llm_model,
     }
-    # Giữ khóa `ollama` để tương thích ngược với caller cũ.
-    checks["ollama"] = llm_ok
     try:
         await container.judge.languages()
         checks["testgen"] = True

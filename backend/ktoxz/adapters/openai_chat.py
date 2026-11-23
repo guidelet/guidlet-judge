@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 import httpx
 from pydantic import SecretStr
 
+from ktoxz.adapters.thought_filter import strip_gemma_thought
 from ktoxz.errors import ModelProviderError
 from ktoxz.logging_setup import get_logger
 from ktoxz.ports import JsonDict
@@ -80,7 +81,10 @@ class OpenAIChatProvider:
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, str) or not content.strip():
             raise ModelProviderError("LLM trả nội dung rỗng")
-        return content
+        cleaned = strip_gemma_thought(content)
+        if not cleaned.strip():
+            raise ModelProviderError("LLM chỉ trả kênh suy nghĩ, không có nội dung trả lời")
+        return cleaned
 
     async def chat(
         self,

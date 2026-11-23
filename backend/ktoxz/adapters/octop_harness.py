@@ -13,11 +13,19 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from deepagents.middleware.summarization import (
+    SUMMARIZATION_EVENT_KEY,
+    SummarizationMiddleware,
+    compute_summarization_defaults,
+)
+from langchain.agents.middleware.types import ExtendedModelResponse, ModelRequest, ModelResponse
 from langchain_core.tools import BaseTool
 from octop_harness import ChatRequest, HarnessAgent, HarnessAgentConfig
-from octop_harness.middleware.tools_filter import ToolsFilterMiddleware
+from octop_harness.backends import resolve_backend
+from octop_harness.llm import build_chat_model as build_harness_chat_model
 
 from ktoxz.adapters.llm_registry import LlmSettings, build_harness_provider_config
+from ktoxz.adapters.thought_filter import GemmaThoughtFilter
 from ktoxz.domain.scope import RunScope
 from ktoxz.errors import AgentRuntimeError
 from ktoxz.logging_setup import get_logger
@@ -80,12 +88,64 @@ DISABLED_BUILTIN_TOOLS = frozenset(
 )
 
 
-class _FilteredToolsMiddleware(ToolsFilterMiddleware):
-    """Lọc tool bị tắt ở vị trí `SummarizationMiddleware` để deepagents không tính 16 tool
-    tắt (~6500 token) vào ngân sách input khi chạy vLLM `ctx=8192` (D23.5).
+def _tool_name(tool: BaseTool | dict[str, Any]) -> str:
+    if isinstance(tool, dict):
+        fn = tool.get("function")
+        if isinstance(fn, dict):
+            fn_name = fn.get("name")
+            if isinstance(fn_name, str):
+                return fn_name
+        name = tool.get("name")
+        return name if isinstance(name, str) else ""
+    attr = getattr(tool, "name", None)
+    return attr if isinstance(attr, str) else ""
+
+
+class _ToolFilteringSummarizationMiddleware(SummarizationMiddleware):
+    """Giữ nguyên `SummarizationMiddleware` của deepagents, nhưng lọc bỏ tool bị tắt trước
+    khi đếm token và kiểm tra ngân sách input (A3).
+
+    Ngưỡng tóm tắt (`trigger=0.85`, `keep=0.10`, `truncate_args_settings`) được tính tự động
+    từ `model.profile['max_input_tokens']` (đọc từ `KTOXZ_LLM_MAX_INPUT_TOKENS`).
     """
 
-    name = "SummarizationMiddleware"
+    def __init__(self, *args: Any, disabled_tools: frozenset[str], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._disabled_tools = disabled_tools
+
+    def _filter_tools(self, request: ModelRequest) -> ModelRequest:
+        tools_in: list[BaseTool | dict[str, Any]] = list(request.tools or [])
+        filtered = [t for t in tools_in if _tool_name(t) not in self._disabled_tools]
+        if len(filtered) == len(tools_in):
+            return request
+        return request.override(tools=filtered)
+
+    @staticmethod
+    def _log_if_summarized(result: ModelResponse | ExtendedModelResponse) -> None:
+        if isinstance(result, ExtendedModelResponse):
+            update = getattr(result.command, "update", None)
+            if isinstance(update, Mapping) and SUMMARIZATION_EVENT_KEY in update:
+                event = update[SUMMARIZATION_EVENT_KEY]
+                cutoff = event.get("cutoff_index") if isinstance(event, Mapping) else None
+                log.info("harness_summarization_triggered", cutoff_index=cutoff)
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], ModelResponse],
+    ) -> ModelResponse | ExtendedModelResponse:
+        result = super().wrap_model_call(self._filter_tools(request), handler)
+        self._log_if_summarized(result)
+        return result
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+    ) -> ModelResponse | ExtendedModelResponse:
+        result = await super().awrap_model_call(self._filter_tools(request), handler)
+        self._log_if_summarized(result)
+        return result
 
 
 @dataclass(frozen=True)
@@ -161,7 +221,23 @@ class HarnessService:
             subagents_auto_load=False,
             tools_disabled=DISABLED_BUILTIN_TOOLS,
         )
-        cfg.middleware = [_FilteredToolsMiddleware(config=cfg)]
+        summary_model = build_harness_chat_model(provider, provider.models[0])
+        summary_backend = resolve_backend(
+            {"type": "filesystem", "root_dir": str(s.workspace)},
+            workspace_dir=s.workspace,
+        )
+        summary_defaults = compute_summarization_defaults(summary_model)
+        cfg.middleware = [
+            _ToolFilteringSummarizationMiddleware(
+                model=summary_model,
+                backend=summary_backend,
+                trigger=summary_defaults["trigger"],
+                keep=summary_defaults["keep"],
+                truncate_args_settings=summary_defaults["truncate_args_settings"],
+                trim_tokens_to_summarize=max(512, s.llm.max_input_tokens // 2),
+                disabled_tools=DISABLED_BUILTIN_TOOLS,
+            )
+        ]
         agent = HarnessAgent(cfg)
         agent.append_mcp_tools(self._tools)
         log.info("harness_agent_built", provider=provider.id, model=s.llm.model)
@@ -213,10 +289,20 @@ class HarnessService:
             )
             seen_tool_calls: set[str] = set()
             call_counts: dict[str, int] = {}
+            thought_filter = GemmaThoughtFilter()
+            emitted_visible_text = False
             try:
                 async for chunk in agent.stream(req):
                     ev = map_chunk(chunk, seen_tool_calls)
                     if ev is None:
+                        continue
+                    if ev.type == "token":
+                        visible = thought_filter.feed(str(ev.data.get("text") or ""))
+                        if not visible:
+                            continue
+                        if visible.strip():
+                            emitted_visible_text = True
+                        yield AgentEvent("token", {"text": visible})
                         continue
                     if ev.type == "tool_started":
                         sig = f"{ev.data.get('name', '')}:{ev.data.get('args', '')}"
@@ -250,6 +336,13 @@ class HarnessService:
                         f"Model chưa sẵn sàng ({self._settings.llm.model}) — không kết nối được dịch vụ LLM."
                     ) from exc
                 raise
+            tail = thought_filter.finish()
+            if tail:
+                if tail.strip():
+                    emitted_visible_text = True
+                yield AgentEvent("token", {"text": tail})
+            if thought_filter.saw_thought and not emitted_visible_text:
+                raise AgentRuntimeError("Model chỉ trả kênh suy nghĩ, không có nội dung trả lời.")
             yield AgentEvent("done", {})
         finally:
             current_scope.reset(token)

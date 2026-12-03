@@ -86,7 +86,10 @@ export default function Solve() {
 
   return (
     <div className="ws-wrap">
-      <Layout4 panels={{
+      <Layout4 question={ask}
+        failedSubmissionId={sub?.problem_slug === slug && sub.status === "done" && sub.verdict && sub.verdict !== "AC" ? sub.id : undefined}
+        renderChat={(closeControl, open) => <Assistant key={slug} slug={slug} closeControl={closeControl} open={open} getCode={() => codeRef.current} language={lang} isOwner={p.is_owner} ask={ask} onAsked={() => setAsk(null)} loggedIn={!!me} submission={sub?.problem_slug === slug ? sub : null} />}
+        panels={{
         stmt: <>
           <div className="ph"><div className="tabs">
             <button className={tab === "stmt" ? "on" : ""} onClick={() => setTab("stmt")}>Đề bài</button>
@@ -121,7 +124,6 @@ export default function Solve() {
                   <span>{q.title}<div className="small muted">{tagsHidden ? "giống về cấu trúc" : "chung: " + (q.shared_tags || []).map(t => tagVi(tags, t)).join(", ")}</div></span></Link>)
                   : <p className="small muted">Chưa có đề phù hợp.</p>}</div>)}</div>}
           </div></>,
-        chat: <Assistant slug={slug} getCode={() => codeRef.current} language={lang} isOwner={p.is_owner} ask={ask} onAsked={() => setAsk(null)} loggedIn={!!me} submission={sub?.problem_slug === slug ? sub : null} />,
         code: <>
           <div className="ph ebar">
             <select value={lang} onChange={e => setLang(e.target.value)} aria-label="Ngôn ngữ">{Object.entries(LANGS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>

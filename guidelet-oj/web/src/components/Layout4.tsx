@@ -1,42 +1,73 @@
-import { CSSProperties, PointerEvent, ReactNode, useRef, useState } from "react";
+import { CSSProperties, PointerEvent, ReactNode, useEffect, useRef, useState } from "react";
 
 export type PanelId = "stmt" | "chat" | "code" | "tests";
 
-type Layout = { left: number; right: number; results: number | null; preset: "default" | "focus" | "" };
+type Layout = { left: number; right: number; results: number | null; resultPixels: number; drawerOpen: boolean; preset: "default" | "focus" | "" };
 const KEY = "oj.layout.v2";
-const DEFAULT: Layout = { left: 318, right: 344, results: null, preset: "default" };
-const FOCUS: Layout = { left: 260, right: 344, results: null, preset: "focus" };
+const wideDrawer = () => window.matchMedia("(min-width: 1500px)").matches;
+const defaultLayout = (): Layout => ({ left: 318, right: 344, results: null, resultPixels: 236, drawerOpen: wideDrawer(), preset: "default" });
+const FOCUS: Layout = { left: 260, right: 344, results: null, resultPixels: 180, drawerOpen: false, preset: "focus" };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 function initialLayout(): Layout {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || "null");
     if (saved) return {
-      left: typeof saved.left === "number" ? clamp(saved.left, 200, 460) : DEFAULT.left,
-      right: typeof saved.right === "number" ? clamp(saved.right, 270, 520) : DEFAULT.right,
+      left: typeof saved.left === "number" ? clamp(saved.left, 200, 460) : 318,
+      right: typeof saved.right === "number" ? clamp(saved.right, 270, 520) : 344,
       results: typeof saved.results === "number" ? clamp(saved.results, 15, 85) : null,
+      resultPixels: saved.resultPixels === 180 ? 180 : 236,
+      drawerOpen: typeof saved.drawerOpen === "boolean" ? saved.drawerOpen : wideDrawer(),
       preset: saved.preset === "focus" || saved.preset === "default" ? saved.preset : "",
     };
   } catch {}
-  return DEFAULT;
+  return defaultLayout();
 }
 
-export default function Layout4({ panels }: { panels: Record<PanelId, ReactNode> }) {
+export default function Layout4({ panels, renderChat, failedSubmissionId, question }: {
+  panels: Record<Exclude<PanelId, "chat">, ReactNode>;
+  renderChat: (closeControl: ReactNode, open: boolean) => ReactNode;
+  failedSubmissionId?: string;
+  question: string | null;
+}) {
   const [layout, setLayout] = useState(initialLayout);
   const workspace = useRef<HTMLDivElement>(null);
   const center = useRef<HTMLDivElement>(null);
 
-  const update = (next: Layout) => {
-    setLayout(next);
-    try { localStorage.setItem(KEY, JSON.stringify(next)); } catch {}
+  const openButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const openedFor = useRef(new Set<string>());
+  const focusAfterToggle = useRef(false);
+
+  useEffect(() => {
+    try { localStorage.setItem(KEY, JSON.stringify(layout)); } catch {}
+    if (focusAfterToggle.current) {
+      focusAfterToggle.current = false;
+      (layout.drawerOpen ? closeButton.current : openButton.current)?.focus();
+    }
+  }, [layout]);
+
+  useEffect(() => {
+    if (!failedSubmissionId || openedFor.current.has(failedSubmissionId)) return;
+    openedFor.current.add(failedSubmissionId);
+    setLayout(previous => previous.drawerOpen ? previous : { ...previous, drawerOpen: true, preset: "" });
+  }, [failedSubmissionId]);
+
+  useEffect(() => {
+    if (question) setLayout(previous => previous.drawerOpen ? previous : { ...previous, drawerOpen: true, preset: "" });
+  }, [question]);
+
+  const toggleDrawer = (drawerOpen: boolean) => {
+    focusAfterToggle.current = true;
+    setLayout(previous => ({ ...previous, drawerOpen, preset: "" }));
   };
 
   const resize = (key: "left" | "right" | "results", value: number) => {
     const [min, max] = key === "results" ? [15, 85] : key === "left" ? [200, 460] : [270, 520];
-    update({ ...layout, [key]: clamp(Math.round(value), min, max), preset: "" });
+    setLayout(previous => ({ ...previous, [key]: clamp(Math.round(value), min, max), preset: "" }));
   };
 
-  const startResize = (key: "left" | "right" | "results", event: PointerEvent<HTMLDivElement>) => {
+  const startResize = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -44,13 +75,13 @@ export default function Layout4({ panels }: { panels: Record<PanelId, ReactNode>
 
   const separator = (key: "left" | "right" | "results", label: string) => {
     const horizontal = key === "results";
-    const defaultHeight = layout.preset === "focus" ? 180 : 236;
+    const defaultHeight = layout.resultPixels;
     return <div className={horizontal ? "split h" : "split v"} role="separator" tabIndex={0}
       aria-label={label} aria-orientation={horizontal ? "horizontal" : "vertical"}
       aria-valuemin={horizontal ? 15 : key === "left" ? 200 : 270}
       aria-valuemax={horizontal ? 85 : key === "left" ? 460 : 520}
       aria-valuenow={layout[key] ?? 32}
-      onPointerDown={event => startResize(key, event)}
+      onPointerDown={startResize}
       onPointerMove={event => {
         if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
         const box = (horizontal ? center.current : workspace.current)?.getBoundingClientRect();
@@ -68,20 +99,20 @@ export default function Layout4({ panels }: { panels: Record<PanelId, ReactNode>
       }} />;
   };
 
-  const panel = (id: PanelId, name: string) => <section className={`pn workspace-${id}`} aria-label={name}>{panels[id]}</section>;
+  const panel = (id: Exclude<PanelId, "chat">, name: string) => <section className={`pn workspace-${id}`} aria-label={name}>{panels[id]}</section>;
 
   return <>
     <div className="lbar">
       <span className="muted small">Bố cục:</span>
-      <button className={`lp ${layout.preset === "default" ? "on" : ""}`} onClick={() => update(DEFAULT)}>Mặc định</button>
-      <button className={`lp ${layout.preset === "focus" ? "on" : ""}`} onClick={() => update(FOCUS)}>Tập trung code</button>
-      <button className="lp" onClick={() => update(DEFAULT)}>↺ Đặt lại</button>
+      <button className={`lp ${layout.preset === "default" ? "on" : ""}`} onClick={() => setLayout(defaultLayout())}>Mặc định</button>
+      <button className={`lp ${layout.preset === "focus" ? "on" : ""}`} onClick={() => setLayout(FOCUS)}>Tập trung code</button>
+      <button className="lp" onClick={() => setLayout(defaultLayout())}>↺ Đặt lại</button>
     </div>
-    <div ref={workspace} className="workspace-m" style={{
+    <div ref={workspace} className={`workspace-m ${layout.drawerOpen ? "" : "workspace-collapsed"}`} style={{
       "--workspace-left": `${layout.left}px`,
       "--workspace-right": `${layout.right}px`,
       "--workspace-results": layout.results === null
-        ? `clamp(15%, ${layout.preset === "focus" ? 180 : 236}px, 85%)` : `${layout.results}%`,
+        ? `clamp(15%, ${layout.resultPixels}px, 85%)` : `${layout.results}%`,
     } as CSSProperties}>
       {panel("stmt", "Đề bài")}
       {separator("left", "Đổi chiều rộng Đề bài")}
@@ -90,8 +121,17 @@ export default function Layout4({ panels }: { panels: Record<PanelId, ReactNode>
         {separator("results", "Đổi chiều cao Code và Kết quả")}
         {panel("tests", "Kiểm thử")}
       </div>
-      {separator("right", "Đổi chiều rộng Trợ lý")}
-      {panel("chat", "Trợ lý")}
+      {layout.drawerOpen && separator("right", "Đổi chiều rộng Trợ lý")}
+      {!layout.drawerOpen && <button ref={openButton} type="button" className="workspace-drawer-rail"
+        aria-label="Mở Trợ lý" aria-expanded={false} aria-controls="workspace-assistant" onClick={() => toggleDrawer(true)}>
+        <span aria-hidden="true">✦</span><span aria-hidden="true" className="workspace-drawer-label">Trợ lý</span>
+      </button>}
+      <div id="workspace-assistant" className="workspace-drawer" hidden={!layout.drawerOpen}>
+        <section className="pn workspace-chat" aria-label="Trợ lý">
+          {renderChat(<button ref={closeButton} type="button" className="workspace-drawer-close"
+            aria-label="Đóng Trợ lý" aria-expanded={true} aria-controls="workspace-assistant" onClick={() => toggleDrawer(false)}>×</button>, layout.drawerOpen)}
+        </section>
+      </div>
     </div>
   </>;
 }

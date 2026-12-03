@@ -9,8 +9,8 @@ const TOOL_VI: Record<string, string> = { hint_evidence: "Chạy code trên ví 
   get_last_submission: "Xem bài nộp gần nhất", measure_time: "Đo thời gian", find_similar_problems: "Tìm đề tương tự" };
 const HINTS = ["Gợi ý 1", "Gợi ý 2", "Gợi ý 3", "Lời giải"];
 
-export default function Assistant({ slug, getCode, language, isOwner, ask, onAsked, loggedIn, submission }: {
-  slug: string; getCode: () => string; language: string; isOwner: boolean;
+export default function Assistant({ slug, closeControl, open, getCode, language, isOwner, ask, onAsked, loggedIn, submission }: {
+  slug: string; closeControl: React.ReactNode; open: boolean; getCode: () => string; language: string; isOwner: boolean;
   ask: string | null; onAsked: () => void; loggedIn: boolean; submission: Submission | null }) {
   const reportKey = submission?.feedback?.report ? submission.id : undefined;
   const [msgs, setMsgs] = useState<Msg[]>([]); const [live, setLive] = useState<Tool[]>([]);
@@ -46,8 +46,8 @@ export default function Assistant({ slug, getCode, language, isOwner, ask, onAsk
     }, 10000);
     return () => { stop = true; clearInterval(timer); };
   }, [loggedIn, isOwner, loading]);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs, live, submission?.id, submission?.status, reportKey]);
-  useEffect(() => { if (ask && !busy) { send(ask); onAsked(); } }, [ask]);
+  useEffect(() => { if (open) end.current?.scrollIntoView({ block: "end" }); }, [open, msgs, live, submission?.id, submission?.status, reportKey]);
+  useEffect(() => { if (open && ask && !busy) { send(ask); onAsked(); } }, [open, ask, busy]);
 
   const send = async (m: string, lvl = level, hintRequest = false) => {
     if (!m.trim() || busy) return;
@@ -94,6 +94,7 @@ export default function Assistant({ slug, getCode, language, isOwner, ask, onAsk
       {isOwner && <span className="small muted">chế độ tác giả</span>}
       <span style={{ marginLeft: "auto" }} />
       {msgs.length > 0 && <button className="btn ghost small" onClick={clear}>Xoá hội thoại</button>}
+      {closeControl}
     </div>
     <div className="pc"><div className="chat">
       {!loggedIn && <div className="msg assistant">Đăng nhập để hỏi trợ lý.</div>}

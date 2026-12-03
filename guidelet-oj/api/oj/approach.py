@@ -8,7 +8,6 @@ from difflib import SequenceMatcher
 from . import agent, db, hint, quality, scales
 from .config import MODEL, OLLAMA_URL
 
-START = re.compile(r"\b(không biết bắt đầu|dùng thuật toán (gì|nào)|hướng giải|bắt đầu từ đâu)\b", re.I)
 DECLARATION = re.compile(
     r"^(?:#\s*include\b.*|import\b.*|from\s+\S+\s+import\b.*|using\s+namespace\b.*|"
     r"(?:[\w*<>\[\]]+\s+)*(?:main|solve)\s*\([^)]*\)\s*(?:->\s*\w+)?\s*[:{]?\s*}?|"

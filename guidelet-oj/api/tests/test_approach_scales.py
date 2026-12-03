@@ -58,10 +58,10 @@ class ApproachScaleTests(SubmissionFixture):
                 self.assertEqual("approach_stage" in stream, is_starter)
         generate.assert_called_once()
 
-    def test_18_explicit_approach_routes_even_with_code(self):
+    def test_18_explicit_approach_routes_with_starter_code(self):
         with patch.object(hint, "generate") as generate, patch.object(hint, "chat", return_value=self.completion()):
             for question in ("Mình không biết bắt đầu từ đâu", "Dùng thuật toán gì?"):
-                self.assertIn("approach_stage", self.chat(question, code="a=1\nb=2\nprint(a+b)"))
+                self.assertIn("approach_stage", self.chat(question, code="a=1\nprint(a)"))
         generate.assert_not_called()
 
     def test_19_locked_sample_code_and_answer(self):

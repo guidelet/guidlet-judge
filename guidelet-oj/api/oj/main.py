@@ -2,7 +2,8 @@ import hashlib, hmac, json, os, queue, secrets, threading, time, logging, urllib
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 from sqlalchemy import func
 from .config import STATIC_DIR, OLLAMA_URL, MODEL
 from . import db, judge, agent, build, home_agent, rag, limits, learner, hint, feedback, hint_routing, approach, scales
@@ -267,6 +268,13 @@ class SubmitReq(BaseModel):
     language: str
     source: str = Field(min_length=1, max_length=65536)
 
+    @field_validator("source", mode="before")
+    @classmethod
+    def require_source(cls, value):
+        if isinstance(value, str) and not value.strip():
+            raise PydanticCustomError("empty_source", "Chưa có mã để nộp. Hãy viết mã vào trình soạn thảo trước.")
+        return value
+
 
 def _sub(x, with_source=False, title=None, slug=None):
     d = {"id": x.id, "problem_slug": slug, "problem_title": title, "language": x.language, "status": x.status, "verdict": x.verdict,
@@ -416,13 +424,15 @@ def chat(slug: str, r: ChatReq, u=Depends(current_user)):
             route = hint_routing.classify(r.message)
             text_routing = mode == "hoc" and not r.hint_request and hint_routing.enabled()
             approach_on = mode == "hoc" and r.hint_level < 4 and approach.enabled()
+            howto = approach_on and text_routing and level < 4 and hint_routing.is_howto(r.message, route)
+            needs_starter_check = r.hint_request or howto or (text_routing and route == "hint")
+            starter = approach_on and needs_starter_check and approach.starter_code(r.code, r.language)
+            grounded_howto = howto and not starter
             if approach_on and text_routing and route == "solution" and t.hint_level < 4:
                 ans = hint_routing.LOCKED
-            elif approach_on and (
-                (r.hint_request and 1 <= r.hint_level <= 3 and approach.starter_code(r.code, r.language))
-                or (text_routing and route != "solution" and
-                    (approach.START.search(r.message) or
-                     (route == "hint" and approach.starter_code(r.code, r.language))))
+            elif starter and (
+                (r.hint_request and 1 <= r.hint_level <= 3)
+                or (text_routing and (t.hint_level < 3 if howto else route == "hint"))
             ):
                 ans, meta, final_level = approach.respond(u, p, t, r, level, em)
                 source = hint.source(meta)
@@ -432,10 +442,10 @@ def chat(slug: str, r: ChatReq, u=Depends(current_user)):
                 saved = hint_routing.basis(ans, meta, r.code, r.hint_level)
                 if ans and source["served_by"].startswith("m2:"):
                     ans = f"**Gợi ý {r.hint_level}** · {ans}"
-            elif (not r.hint_request and r.hint_level < 4 and mode == "hoc"
-                  and (route != "solution" or t.hint_level < 4)
-                  and hint.current() != "gemma4-cloud" and hint_routing.enabled()):
-                ans, meta, saved, final_level = hint_routing.respond(u, p, t, r, em, level)
+            elif (text_routing and r.hint_level < 4 and (route != "solution" or t.hint_level < 4)
+                  and (grounded_howto or hint.current() != "gemma4-cloud")):
+                ans, meta, saved, final_level = hint_routing.respond(
+                    u, p, t, r, em, level, route="hint" if grounded_howto else route)
                 source = hint.source(meta)
             else:
                 ans = fallback()

@@ -25,6 +25,25 @@ _ABOUT_HINT = re.compile(
 )
 
 
+_HOWTO = re.compile(
+    r"\b(cach lam|cach giai|tung buoc|huong dan|y tuong|lam the nao|lam sao de|cong thuc|"
+    r"vi du\b[^.!?]*\bthoa|giai thich (y tuong|bai)|thuat toan|"
+    r"khong biet (?:code|bat dau)|bat dau tu dau|huong giai)\b"
+)
+_OTHER_QUESTION = re.compile(
+    r"\b(de bai yeu cau|giai thich de|test nao|vi sao bai minh sai|chay thu|giai thich goi y|"
+    r"giai thich thuat toan (?!(?:nao|gi)\b)\w+)\b"
+)
+
+
+def is_howto(message, route):
+    if route not in {"general", "hint"}:
+        return False
+    text = unicodedata.normalize("NFD", message.casefold()).replace("đ", "d")
+    text = " ".join("".join(char for char in text if not unicodedata.combining(char)).split())
+    return bool(_HOWTO.search(text) and not _OTHER_QUESTION.search(text))
+
+
 def env_enabled():
     return os.environ.get("OJ_TEXT_HINT_ROUTING", "1") == "1"
 
@@ -56,12 +75,13 @@ def basis(text, meta, code, level, submission_id=None):
     return {"text": text, "level": level, "diagnosis": meta.get("diagnosis"),
             "code_sha256": digest(code), "submission_id": submission_id}
 
-def respond(user, problem, thread, request, emit, level):
+def respond(user, problem, thread, request, emit, level, *, route=None):
     """Run at most one acquisition, followed by a bounded dialogue response."""
     from . import agent, hint
 
     begin = time.monotonic()
-    route = classify(request.message)
+    if route is None:
+        route = classify(request.message)
     meta = {"served_by": "agent", "fallback_reason": None, "latency_s": 0}
     last = thread.last_hint
     current = last if last and last["code_sha256"] == digest(request.code) else None

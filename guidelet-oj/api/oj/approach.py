@@ -30,7 +30,7 @@ H1_FORBIDDEN = (
 )
 _H1_TERM = re.compile(r"\b(?:" + "|".join(map(re.escape, H1_FORBIDDEN)) + r")\b")
 _H1_FORMULA = re.compile(
-    r"\b(?:[a-z]|\d+)\s*(?:\*\*|[\^*×÷+%=<>≤≥])\s*\{?\s*(?:[a-z]|\d+)\b"
+    r"\b(?:[a-z]|\d+)\s*(?:\*\*|[\^*×÷+%])\s*\{?\s*(?:[a-z]|\d+)\b"
     r"|\b[a-z]\s*(?:_\{?\w+|\[\s*[a-z0-9]+\s*\])"
     r"|\b\d+(?:\s*[,;]\s*\d+){2,}\b", re.I,
 )

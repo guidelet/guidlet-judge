@@ -175,14 +175,22 @@ def quality_items(quality):
     return items
 
 
-def _quality_evidence(user_id, problem_id, submission):
+def _normalize_quality_source(code):
+    lines = code.replace("\r\n", "\n").split("\n")
+    return "\n".join(line.rstrip() for line in lines).rstrip("\n")
+
+
+def _quality_evidence(user_id, problem_id, code, submission):
     if os.environ.get("OJ_M3_QUALITY_CONTEXT", "0") != "1":
-        return []
-    if submission is not None:
-        return quality_items(submission.quality)
-    with db.SessionLocal() as s:
-        latest = _latest_submission(s, user_id, problem_id)
-        return quality_items(latest.quality) if latest else []
+        return [], None
+    if submission is None:
+        with db.SessionLocal() as s:
+            submission = _latest_submission(s, user_id, problem_id)
+    if submission is None:
+        return [], None
+    if _normalize_quality_source(submission.source) != _normalize_quality_source(code):
+        return [], "code_changed"
+    return quality_items(submission.quality), None
 
 
 def evidence(user_id, p, code, language, *, submission=None):
@@ -247,7 +255,9 @@ def generate(user, p, code, language, level, emit, *, submission=None):
     emit("tool", {"name": "hint_generate", "status": "started", "model": choice})
     meta.update(diagnosis=diag, verdict=verdict)
     try:
-        items = _quality_evidence(user.id, p.id, submission)
+        items, skipped = _quality_evidence(user.id, p.id, code, submission)
+        if skipped:
+            meta["quality_skipped"] = skipped
         hint_ev = ev
         if items:
             rows = ["[Q] automatic code-quality estimate (may be wrong; style only, not correctness)"]

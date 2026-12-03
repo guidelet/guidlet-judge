@@ -36,18 +36,19 @@ def generate(monkeypatch):
     problem = SimpleNamespace(id="test", title_vi="Bài mẫu", title_en="", statement={},
                               samples=[], time_limit_ms=1000, memory_limit_mb=256)
 
-    def run(quality, *, explicit=True):
+    def run(quality, *, explicit=True, code=CODE, submitted_code=CODE):
+        stored = SimpleNamespace(quality=quality, source=submitted_code)
         if explicit:
-            submission = SimpleNamespace(quality=quality)
+            submission = stored
         else:
             submission = None
-            latest = Mock(return_value=SimpleNamespace(quality=quality))
+            latest = Mock(return_value=stored)
             monkeypatch.setattr(hint, "_latest_submission", latest)
             session_factory = Mock()
             session_factory.return_value.__enter__ = Mock()
             session_factory.return_value.__exit__ = Mock()
             monkeypatch.setattr(hint.db, "SessionLocal", session_factory)
-        text, meta = hint.generate(user, problem, CODE, "python3", 1, Mock(), submission=submission)
+        text, meta = hint.generate(user, problem, code, "python3", 1, Mock(), submission=submission)
         assert text == "Hãy kiểm tra điều kiện biên."
         if not explicit:
             assert latest.call_args.args[1:] == ("student", "test")
@@ -65,9 +66,10 @@ def test_flag_off_keeps_original_evidence_bytes(monkeypatch, generate, flag):
         monkeypatch.delenv("OJ_M3_QUALITY_CONTEXT", raising=False)
     else:
         monkeypatch.setenv("OJ_M3_QUALITY_CONTEXT", flag)
-    ev, meta = generate(QUALITY)
+    ev, meta = generate(QUALITY, submitted_code="print('old code')")
     assert ev.encode() == BASE_EVIDENCE.encode()
     assert (meta["quality_context"], meta["quality_items"]) == (False, 0)
+    assert "quality_skipped" not in meta
 
 
 @pytest.mark.parametrize("explicit", [True, False])
@@ -78,6 +80,23 @@ def test_context_is_appended_only_to_hint_prompt(monkeypatch, generate, explicit
     assert CODE not in ev
     assert (meta["quality_context"], meta["quality_items"]) == (True, 2)
     assert "thân khối không thụt lề" not in str(meta)
+
+
+def test_manual_hint_matches_after_normalizing_trailing_whitespace(monkeypatch, generate):
+    monkeypatch.setenv("OJ_M3_QUALITY_CONTEXT", "1")
+    ev, meta = generate(QUALITY, explicit=False, code=f"{CODE}\nprint(2)",
+                        submitted_code=f"{CODE}  \r\nprint(2)\t\r\n  \r\n")
+    assert ev == BASE_EVIDENCE + "\n\n" + QUALITY_BLOCK
+    assert meta["quality_context"] is True
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("editor_code", ["print('edited')", f"\n{CODE}", f"    {CODE}"])
+def test_changed_code_skips_quality_without_changing_evidence(monkeypatch, generate, explicit, editor_code):
+    monkeypatch.setenv("OJ_M3_QUALITY_CONTEXT", "1")
+    ev, meta = generate(QUALITY, explicit=explicit, code=editor_code)
+    assert ev.encode() == BASE_EVIDENCE.encode()
+    assert (meta["quality_context"], meta["quality_items"], meta["quality_skipped"]) == (False, 0, "code_changed")
 
 
 @pytest.mark.parametrize("quality", [None, {"B1": {"level": 4}, "B2": {"level": 3}}])

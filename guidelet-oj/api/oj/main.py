@@ -374,10 +374,11 @@ def _thread_messages(s, thread):
             if report:
                 reports[sub.id] = {"at": sub.created_at,
                                    "report": {**report, "hint": sub.feedback.get("hint"), "quality": sub.quality}}
-    return [
+    messages = [
         {**entry, **reports[entry["submission_report"]]} if entry.get("submission_report") else entry
         for entry in thread.messages if not entry.get("submission_report") or entry["submission_report"] in reports
     ]
+    return sorted(messages, key=lambda entry: entry.get("at") or 0)
 
 
 @app.get("/api/hint-status")

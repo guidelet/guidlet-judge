@@ -66,7 +66,8 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
   const send = async (m: string, lvl = level, hintRequest = false) => {
     if (!m.trim() || busy || clearing) return;
     const revision = generation.current;
-    setMsgs(x => [...x, { role: "user", content: m }]); setText(""); setBusy(true); setLive([]);
+    const askedAt = Date.now() / 1000;
+    setMsgs(x => [...x, { role: "user", content: m, at: askedAt }]); setText(""); setBusy(true); setLive([]);
     const tools: Tool[] = [];
     let source: HintSource | undefined;
     await sse(`/api/problems/${slug}/assistant`, { message: m, code: getCode(), language, mode: isOwner ? "tac_gia" : mode, hint_level: lvl, hint_request: hintRequest }, (ev, d) => {
@@ -78,10 +79,10 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
       } else if (ev === "hint_status") setLoading(d.m3_loading);
       else if (ev === "hint_source") { source = d; setLoading(d.fallback_reason === "m2_not_ready"); }
       else if (ev === "message") {
-        setMsgs(x => [...x, { role: "assistant", content: d.content, tools: [...tools], hint_source: source }]);
+        setMsgs(x => [...x, { role: "assistant", content: d.content, tools: [...tools], hint_source: source, at: Date.now() / 1000 }]);
         if (typeof d.hint_level === "number") setLevel(previous => Math.max(previous, d.hint_level));
       }
-      else if (ev === "error") setMsgs(x => [...x, { role: "assistant", content: "⚠️ " + d.message }]);
+      else if (ev === "error") setMsgs(x => [...x, { role: "assistant", content: "⚠️ " + d.message, at: Date.now() / 1000 }]);
       else if (ev === "done") { setBusy(false); setLive([]); }
     });
     if (revision === generation.current) setBusy(false);
@@ -97,7 +98,7 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
       setClearedAt(result.cleared_at);
       setMsgs([]); setLevel(0); setLive([]); setBusy(false); setLoading(false);
     } catch (error) {
-      setMsgs(previous => [...previous, { role: "assistant", content: `⚠️ ${(error as Error).message}` }]);
+      setMsgs(previous => [...previous, { role: "assistant", content: `⚠️ ${(error as Error).message}`, at: Date.now() / 1000 }]);
     } finally {
       setClearing(false);
     }
@@ -116,6 +117,8 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
       },
     }];
   }
+
+  messages = [...messages].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
 
   return (<>
     <div className="ph"><b style={{ color: "var(--accent)", whiteSpace: "nowrap" }}>✦ Trợ lý</b>

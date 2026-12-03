@@ -95,7 +95,7 @@ table.t td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
 .lp.on{border-color:var(--accent);color:var(--accent);font-weight:600}
 html.lockscroll .top{height:44px}
 .workspace-m{position:relative;flex:1;min-height:0;min-width:0;display:grid;grid-template-columns:min(var(--workspace-left),34%) 6px minmax(0,1fr) 6px min(var(--workspace-right),42%);background:var(--line)}
-.workspace-center{display:grid;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr) 6px minmax(0,var(--workspace-results))}
+.workspace-center{display:grid;min-height:0;min-width:0;overflow:auto;grid-template-rows:minmax(160px,1fr) 6px minmax(96px,var(--workspace-results))}
 .workspace-m .pn{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;background:var(--surface)}
 .ph{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding:0 10px;min-height:38px;flex:none;background:var(--surface);overflow-x:auto}
 .tabs{display:flex;gap:2px;height:100%}

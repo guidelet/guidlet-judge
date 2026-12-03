@@ -126,13 +126,26 @@ export function CodeQuality({ quality }: { quality: Quality }) {
   </section>;
 }
 
+function diagnosisSummary({ signals }: Diagnosis) {
+  const level = /^L([1-5])$/.exec(signals.S2);
+  const concepts = level ? `Khái niệm thể hiện trong bài: mức ${level[1]}`
+    : "Chưa xác định được mức khái niệm thể hiện trong bài";
+  const result = signals.S4;
+  const outcome = result?.group === "đạt" ? "bài làm đạt"
+    : result?.group === "lỗi thật" ? "bài làm có lỗi"
+    : result?.group === "chưa tối ưu" ? "bài làm vượt giới hạn thời gian hoặc bộ nhớ"
+    : "chưa có kết quả chấm để phân loại";
+  const tests = result?.pass_band === "< 50%" ? "qua dưới một nửa số bài kiểm tra"
+    : result?.pass_band === "≥ 50%" ? "qua ít nhất một nửa số bài kiểm tra" : "";
+  return [concepts, outcome, tests].filter(Boolean).join(" · ");
+}
+
 export function SubmissionDiagnosis({ diagnosis, knowledge, wording }: {
   diagnosis: Diagnosis; knowledge?: Knowledge | null; wording?: string;
 }) {
-  const { S2, S4 } = diagnosis.signals;
   return <section aria-label="Chẩn đoán bài nộp">
     <b>Chẩn đoán bài nộp (Thang C, rút gọn)</b>
-    <p>{wording || `S2: ${S2} · ${S4?.group ?? "Chưa có dữ liệu phán quyết"}${S4?.pass_band ? ` · Qua ${S4.pass_band} test` : ""}`}</p>
+    <p title={wording || `S2: ${diagnosis.signals.S2}`}>{diagnosisSummary(diagnosis)}</p>
     <p>Mức kiến thức thể hiện (ước lượng) · {knowledge?.level || "Chưa đủ bài để kết luận"}</p>
     <p className="small muted">Ước lượng từ một bài nộp, chưa hiệu chỉnh; không dùng để kết luận trình độ.</p>
   </section>;
@@ -180,14 +193,13 @@ export function AssistantSubmissionReport({ report, at }: { report: SubmissionRe
   const issues = improvementEvidence(quality);
   const issueLine = ({ line, end, note, key, index }: typeof issues[number]) =>
     <li key={`${key}-${index}`}>Dòng {line}{end && end !== line ? `–${end}` : ""} · {note}</li>;
-  const signals = report.diagnosis?.signals;
-  const diagnostic = report.wording?.diagnosis || (signals
-    ? `S2: ${signals.S2} · ${signals.S4?.group ?? "Chưa có dữ liệu phán quyết"}${signals.S4?.pass_band ? ` · Qua ${signals.S4.pass_band} test` : ""}`
-    : `${verdict} · ${report.wording?.tests || `${report.passed}/${report.total} test`}${report.first_failed_test != null ? ` · Test ẩn sai đầu tiên #${report.first_failed_test}` : ""}`);
+  const diagnostic = report.diagnosis
+    ? diagnosisSummary(report.diagnosis)
+    : `${verdict} · ${report.wording?.tests || `${report.passed}/${report.total} test`}${report.first_failed_test != null ? ` · Test ẩn sai đầu tiên #${report.first_failed_test}` : ""}`;
 
   return <article aria-label={heading}>
     <div className="workspace-feedback-title"><strong>{heading}</strong><span className={`v ${report.verdict}`} title={verdict}>{report.verdict}</span></div>
-    <p className="workspace-feedback-summary">{diagnostic}</p>
+    <p className="workspace-feedback-summary" title={report.diagnosis && (report.wording?.diagnosis || `S2: ${report.diagnosis.signals.S2}`) || undefined}>{diagnostic}</p>
     {issues.length > 0 && <section aria-label="Cần sửa nhanh">
       <strong>Cần sửa</strong>
       <ul>{issues.slice(0, 3).map(issueLine)}</ul>
@@ -203,7 +215,7 @@ export function AssistantSubmissionReport({ report, at }: { report: SubmissionRe
       </section>
       <details>
         <summary>Trình độ ước lượng</summary>
-        <p>Trình độ ước lượng: {estimate?.confident ? `${estimate.level_name} (${estimate.level})`
+        <p title={estimate?.confident ? estimate.level : undefined}>Trình độ ước lượng: {estimate?.confident ? estimate.level_name
           : estimate ? `Chưa đủ dữ liệu (${estimate.n_obs}/${estimate.min_obs})` : "Chưa đủ dữ liệu"}</p>
         {report.diagnosis && <p className="small muted">Ước lượng từ một bài nộp, chưa hiệu chỉnh; không dùng để kết luận trình độ.</p>}
       </details>

@@ -22,7 +22,7 @@ H1_FALLBACK = ("Hãy đọc lại ràng buộc và điều kiện mà kết qu�
 H1_FORBIDDEN = (
     "cap so nhan", "cap so cong", "luy thua", "ham mu", "de quy", "quy hoach dong",
     "tham lam", "chia de tri", "tim kiem nhi phan", "tim nhi phan", "hai con tro",
-    "tong tien to", "sang", "bitmask", "mat na bit", "gcd", "uoc chung", "modulo",
+    "tong tien to", "sang nguyen to", "sang eratosthenes", "bitmask", "mat na bit", "gcd", "uoc chung", "modulo",
     "dong du", "dfs", "bfs", "dijkstra", "geometric progression", "geometric sequence",
     "arithmetic progression", "exponential", "recursion", "dynamic programming",
     "greedy", "divide and conquer", "binary search", "two pointers", "prefix sum",

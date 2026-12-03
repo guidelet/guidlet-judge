@@ -48,6 +48,7 @@ def test_h1_replaces_leaks(run_hint, text):
 @pytest.mark.parametrize("text", [
     "Hãy đọc lại ràng buộc của n và thử vài giá trị nhỏ.",
     "Đọc kỹ dữ liệu vào.", "Hãy thử n bằng 2.", "Tự kiểm tra điều kiện của đề.",
+    "Hãy chuyển sang xét các giá trị nhỏ của n.", "Thử với n = 1 và n = 2.", "Xét khi n ≤ 5.",
 ])
 def test_h1_keeps_safe_text(run_hint, text):
     (answer, meta, _), payload, _ = run_hint(text)

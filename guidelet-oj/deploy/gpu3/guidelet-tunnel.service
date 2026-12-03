@@ -1,0 +1,11 @@
+[Unit]
+Description=Guidelet OJ public tunnel (Cloudflare named tunnel guidelet -> oj.ktoxz.id.vn -> 127.0.0.1:8100)
+After=guidelet-oj.service network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/cloudflared tunnel --no-autoupdate --config %h/.cloudflared/guidelet.yml run guidelet
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

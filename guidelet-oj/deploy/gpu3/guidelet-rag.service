@@ -1,0 +1,15 @@
+[Unit]
+Description=Guidelet RAG (Qwen3-Embedding-0.6B)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/guidelet-oj/rag
+Environment=HF_HOME=%h/guidelet-oj/data/hf
+Environment=HF_HUB_OFFLINE=1
+Environment=TOKENIZERS_PARALLELISM=false
+ExecStart=%h/guidelet-oj/rag/.venv/bin/python -m uvicorn server:app --host 127.0.0.1 --port 8120
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

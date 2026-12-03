@@ -1,0 +1,9 @@
+[Unit]
+Description=Guidelet hint model controller (127.0.0.1:8103)
+
+[Service]
+ExecStart=/usr/bin/python3 /mnt/thanhkhoi/guidelet-hint/ctl.py
+Restart=always
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Guidelet hint model: Qwen-SEA-LION-v4.5-27B (FP8) + LoRA guidelet/m2-hint-sealion-27b-qlora (vLLM :8102)
+
+Conflicts=guidelet-hint-e4b.service
+
+[Service]
+Environment=HF_HOME=/mnt/thanhkhoi/gx-baseline/huggingface
+Environment=HF_HUB_OFFLINE=1
+Environment=TMPDIR=/mnt/thanhkhoi/tmp
+Environment=XDG_CACHE_HOME=/mnt/thanhkhoi/guidelet-hint/cache
+Environment=VLLM_CACHE_ROOT=/mnt/thanhkhoi/guidelet-hint/cache/vllm
+Environment=TRITON_CACHE_DIR=/mnt/thanhkhoi/guidelet-hint/cache/triton
+Environment=TORCHINDUCTOR_CACHE_DIR=/mnt/thanhkhoi/guidelet-hint/cache/inductor
+ExecStart=/mnt/thanhkhoi/vllm-gemma4/.venv/bin/vllm serve /mnt/thanhkhoi/gx-baseline/huggingface/hub/models--toeniant--Qwen-SEA-LION-v4.5-27B-IT-FP8-Dynamic/snapshots/528c6eae1d2a24f1c328efdb2102ceadd454e30f --served-model-name sealion-27b-base --host 127.0.0.1 --port 8102 --generation-config vllm --max-model-len 8192 --quantization compressed-tensors --max-num-seqs 2 --gpu-memory-utilization 0.80 --enable-lora --max-lora-rank 16 --max-loras 1 --lora-modules m2-hint-sealion-27b=/mnt/thanhkhoi/gx-m2-sweep/hf-verify-download-sealion-27b
+Restart=no
+RestartSec=30

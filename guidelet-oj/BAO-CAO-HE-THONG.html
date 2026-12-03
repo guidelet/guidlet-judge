@@ -1,0 +1,205 @@
+<title>Báo cáo hệ thống Guidelet OJ</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: một cột đọc ~72ch, bảng và sơ đồ được rộng hơn; mockup sản phẩm nằm trong khung riêng. */
+:root{
+  --paper:#f7f8f6; --surface:#ffffff; --sunk:#eef0ec; --line:#dcdfd8; --ink:#1a1f1c; --muted:#5d665f;
+  --accent:#3e63dd; --accent-soft:#eef2fd; --amber:#9a5b00; --amber-soft:#f8ecd6;
+  --ok:#1f7a45; --ok-soft:#e1f2e7; --bad:#b4362c; --bad-soft:#f8e3e0; --warn:#9a6a00; --warn-soft:#f7edd2;
+  --font-body:"Be Vietnam Pro",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --shadow:0 1px 2px rgba(20,30,25,.06),0 8px 24px rgba(20,30,25,.06);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --paper:#121614; --surface:#191e1b; --sunk:#202622; --line:#2e3530; --ink:#e6ebe7; --muted:#9aa49d;
+  --accent:#8fa8ff; --accent-soft:#222a42; --amber:#e3a64b; --amber-soft:#36290f;
+  --ok:#5cc98a; --ok-soft:#173523; --bad:#ef8077; --bad-soft:#3b1e1b; --warn:#e3b456; --warn-soft:#352b12;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#121614; --surface:#191e1b; --sunk:#202622; --line:#2e3530; --ink:#e6ebe7; --muted:#9aa49d;
+  --accent:#8fa8ff; --accent-soft:#222a42; --amber:#e3a64b; --amber-soft:#36290f;
+  --ok:#5cc98a; --ok-soft:#173523; --bad:#ef8077; --bad-soft:#3b1e1b; --warn:#e3b456; --warn-soft:#352b12;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25); color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font:16px/1.65 var(--font-body);margin:0}
+.wrap{max-width:1080px;margin:0 auto;padding-block:40px 80px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.read{max-width:74ch}
+h1,h2,h3{text-wrap:balance;line-height:1.25;letter-spacing:-.015em}
+h1{font-size:clamp(28px,4.2vw,40px);margin:.2em 0 .3em;font-weight:700}
+h2{font-size:24px;margin:56px 0 12px;font-weight:700;padding-top:20px;border-top:1px solid var(--line)}
+h3{font-size:17px;margin:28px 0 8px;font-weight:650}
+p{margin:.6em 0}
+.eyebrow{font:600 12px/1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.lede{font-size:18px;color:var(--muted);max-width:68ch}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--muted);margin-top:14px}
+code,.mono{font-family:var(--font-mono);font-size:.88em}
+code{background:var(--sunk);padding:1px 5px;border-radius:4px}
+a{color:var(--accent)}
+.toc{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:4px 24px;margin:28px 0 0;padding:16px 20px;background:var(--surface);border:1px solid var(--line);border-radius:10px;font-size:14px}
+.toc a{text-decoration:none;color:var(--ink);display:flex;gap:10px;padding:3px 0}
+.toc a span{font-family:var(--font-mono);color:var(--muted);font-size:12px;padding-top:2px;min-width:22px}
+.toc a:hover{color:var(--accent)}
+.callout{border-left:3px solid var(--accent);background:var(--accent-soft);padding:14px 18px;border-radius:0 8px 8px 0;margin:18px 0}
+.callout.amber{border-color:var(--amber);background:var(--amber-soft)}
+.callout strong{display:block;margin-bottom:2px}
+.tbl{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;font-weight:600;color:var(--muted);background:var(--sunk);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{display:inline-block;font:600 11px/1.6 var(--font-mono);padding:0 7px;border-radius:999px;background:var(--sunk);color:var(--muted);white-space:nowrap}
+.tag.reuse{background:var(--ok-soft);color:var(--ok)}.tag.new{background:var(--accent-soft);color:var(--accent)}
+.tag.later{background:var(--amber-soft);color:var(--amber)}.tag.risk{background:var(--bad-soft);color:var(--bad)}
+ul,ol{padding-left:1.3em;margin:.5em 0}li{margin:.25em 0}
+pre.code{background:var(--sunk);border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto;font:13px/1.55 var(--font-mono);margin:14px 0}
+pre.mermaid{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto;text-align:center}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:14px 0}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+.box h4{margin:0 0 6px;font-size:15px}
+.box p,.box li{font-size:14.5px}
+.phase{display:grid;grid-template-columns:120px 1fr;gap:16px;padding:16px 0;border-bottom:1px solid var(--line)}
+.phase:last-child{border-bottom:0}
+.phase .when{font:600 13px/1.4 var(--font-mono);color:var(--accent)}
+.phase .when small{display:block;color:var(--muted);font-weight:500;margin-top:4px}
+.phase h4{margin:0 0 4px;font-size:16px}
+.phase .exit{font-size:13.5px;color:var(--muted);margin-top:6px}
+.q{display:grid;grid-template-columns:44px 1fr;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.q:last-child{border-bottom:0}
+.q .id{font:700 14px var(--font-mono);color:var(--amber)}
+.q .rec{font-size:14px;color:var(--muted);margin-top:4px}
+.q .rec b{color:var(--ink);font-weight:600}
+.best{background:var(--ok-soft);color:var(--ok);font-weight:700;border-radius:4px;padding:0 4px}
+.weak{color:var(--muted)}
+.bad{color:var(--bad)}
+.verdict{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:18px 0}
+.verdict .box b{display:block;font-size:15px;margin-bottom:2px}
+.verdict .tag{margin-bottom:6px}
+td.n{text-align:right}
+th.n{text-align:right}
+.grp th{background:var(--surface);color:var(--ink);font-size:11px;text-align:center;border-bottom:0}
+.tbl table{font-size:13.5px}
+
+.arch{font:12.5px/1.5 var(--font-mono);white-space:pre;overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+.kpis .box b{display:block;font-size:24px}
+</style>
+<div class="wrap">
+<header>
+  <div class="eyebrow">Báo cáo hệ thống · Guidelet OJ · 03/12/2026</div>
+  <h1>Guidelet OJ: online judge có trợ lý AI</h1>
+  <p class="lede">Online judge tiếng Việt cho người học giải thuật. Trang chủ là khung chat Guidelet AI, có kho bài tập, chấm tự động, trợ lý kiểm chứng code bằng máy chấm, tạo đề ngay trong chat và ước lượng cấp độ người học. Toàn bộ hệ thống chạy trên gpu3, công khai tại <a href="https://oj.ktoxz.id.vn">oj.ktoxz.id.vn</a>.</p>
+  <div class="meta"><span>Mã nguồn: gpu3 <code>~/guidelet-oj</code> (chưa commit)</span><span>Trạng thái: chạy thử nghiệm, có mã mời</span></div>
+</header>
+
+<div class="kpis">
+  <div class="box"><span class="ck">Đề trong kho</span><b>239</b><span class="small muted">công khai, 800–2000</span></div>
+  <div class="box"><span class="ck">Test</span><b>6.009</b><span class="small muted">chính thức + testgen</span></div>
+  <div class="box"><span class="ck">Đoạn bài giảng RAG</span><b>1.309</b><span class="small muted">cp-algorithms</span></div>
+  <div class="box"><span class="ck">Service</span><b>3 + 3</b><span class="small muted">mới + dùng lại</span></div>
+  <div class="box"><span class="ck">Mã nguồn</span><b>~3.800</b><span class="small muted">dòng Python + TS</span></div>
+</div>
+
+<section class="read">
+<h2>1. Tóm tắt</h2>
+<ul>
+<li><b>Người dùng cuối:</b> chat với Guidelet AI, luyện đề theo độ khó và chủ đề, làm bài trong bố cục 4 khung kéo thả, xem kết quả chấm hiện dần theo từng test, tạo đề từ ý tưởng hoặc từ đề dán vào.</li>
+<li><b>Trợ lý không đoán mò:</b> mọi khẳng định về code đều được chạy trên máy chấm. Khi bài WA, trợ lý tự sinh input nhỏ rồi so với lời giải tham chiếu (ẩn) để tìm phản ví dụ. Ở chế độ Học, guard chặn việc đưa code lời giải.</li>
+<li><b>Cá nhân hoá:</b> mô hình người học PFA của RL-1 ước lượng năng lực θ, xếp cấp L1–L4 và gợi ý bài vừa sức. Các quyết định được ghi log kèm propensity, làm dữ liệu cho RL sau này.</li>
+<li><b>Quản trị:</b> admin quản lý người dùng, đề, test, bài nộp, hội thoại trợ lý, trajectory, mã mời, và có nhật ký thao tác.</li>
+</ul>
+</section>
+
+<section>
+<h2>2. Kiến trúc</h2>
+<div class="arch">Internet ── Cloudflare (oj.ktoxz.id.vn) ── tunnel "guidelet" ──┐
+                                                             ▼  gpu3 (systemd --user)
+ guidelet-oj :8100  FastAPI + SQLite + React (Vite) ───────────────────────────────┐
+   ├─ chấm bài ──────────► testgen-api :8010  máy chấm Docker (3 luồng, tiến độ từng test)
+   ├─ dựng đề mới ───────► e2e pipeline: testgen /v1/jobs → codegen :8090 → chấm
+   ├─ Guidelet AI, trợ lý ► Ollama :11434  gemma4:31b-cloud (tool calling)
+   ├─ tìm kiếm ngữ nghĩa ► guidelet-rag :8120  Qwen3-Embedding-0.6B (GPU, 1,3 GB)
+   └─ cấp độ người học ──  learner.py: PFA mở rộng (hệ số khoá từ RL-1 GĐ5)
+ guidelet-tunnel  cloudflared (named tunnel)</div>
+<div class="tbl"><table>
+<thead><tr><th>Service</th><th>Cổng</th><th>Vai trò</th><th>Nguồn</th></tr></thead>
+<tbody>
+<tr><td><code>guidelet-oj</code></td><td class="n">8100</td><td>API, web tĩnh, worker chấm (2 luồng), agent, dựng đề</td><td><span class="tag new">mới</span></td></tr>
+<tr><td><code>guidelet-rag</code></td><td class="n">8120</td><td>Embedding và chỉ mục vector: đề, lời giải tham chiếu, bài giảng</td><td><span class="tag new">mới</span></td></tr>
+<tr><td><code>guidelet-tunnel</code></td><td>—</td><td>Đưa web ra <code>oj.ktoxz.id.vn</code>, không mở cổng trên gpu3</td><td><span class="tag new">mới</span></td></tr>
+<tr><td><code>testgen-api</code></td><td class="n">8010</td><td>Máy chấm và sinh test (HYB-Base). Đã sửa thêm: báo tiến độ từng test</td><td><span class="tag reuse">dùng lại</span></td></tr>
+<tr><td><code>codegen-service</code></td><td class="n">8090</td><td>Sinh lời giải tham chiếu khi dựng đề mới</td><td><span class="tag reuse">dùng lại</span></td></tr>
+<tr><td>Ollama</td><td class="n">11434</td><td>LLM <code>gemma4:31b-cloud</code></td><td><span class="tag reuse">dùng lại</span></td></tr>
+</tbody></table></div>
+</section>
+
+<section>
+<h2>3. Chức năng cho người dùng</h2>
+<div class="tbl"><table>
+<thead><tr><th>Trang</th><th>Làm được gì</th></tr></thead>
+<tbody>
+<tr><td><b>Guidelet AI</b> (trang chủ)</td><td>Chat kiểu ChatGPT/Claude, lưu lịch sử. Tool: tra bài giảng (có trích nguồn), tìm bài theo nghĩa, xem tiến độ và cấp độ, chạy code, soạn đề nháp. Tạo đề: kể ý tưởng hoặc dán đề → AI hỏi lại chỗ thiếu → soạn đề kèm lời giải trâu để tự kiểm output ví dụ → thẻ đề nháp có cảnh báo trùng → bấm “Tạo đề này” để chuyển tới bài mới.</td></tr>
+<tr><td><b>Bài tập</b></td><td>Lọc theo chủ đề, độ khó, trạng thái; ẩn chủ đề của bài chưa giải; phân trang 25/50/100; tiến độ theo mức độ khó; cấp độ L1–L4; “Nên làm tiếp” kèm % khả năng AC lần đầu.</td></tr>
+<tr><td><b>Làm bài</b></td><td>Bốn khung Đề · Trợ lý · Code (Monaco) · Kiểm thử, kéo thả đổi chỗ, co giãn, phóng to, lưu bố cục theo tài khoản. Chạy thử với test mẫu hoặc test tự nhập; nộp bài và xem từng test sáng lên khi chấm. Trợ lý có chế độ Học/Luyện và gợi ý 3 bậc. Tab “Tương tự” gợi ý đề dễ hơn, cùng mức, khó hơn.</td></tr>
+<tr><td><b>Bài nộp</b></td><td>Danh sách bài nộp, chi tiết thời gian và bộ nhớ từng test, xem lại code.</td></tr>
+<tr><td><b>Lộ trình</b></td><td>19 chủ đề chia 5 cấp, mỗi chủ đề có danh sách bài từ dễ đến khó và mức thành thạo.</td></tr>
+<tr><td><b>Đề của tôi, Tài khoản</b></td><td>Đề tự tạo (riêng tư, nhãn “nguồn: người dùng cung cấp”), dựng lại bộ test; đổi mật khẩu, bật/tắt chia sẻ dữ liệu.</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="read">
+<h2>4. Trợ lý AI (harness v0)</h2>
+<ul>
+<li><b>Policy:</b> <code>gemma4:31b-cloud</code> qua API tương thích OpenAI của Ollama, nên sau này thay bằng model đã huấn luyện chỉ cần đổi <code>base_url</code>.</li>
+<li><b>Tool trong trang làm bài:</b> <code>run_code</code>, <code>run_samples</code>, <code>compare_with_reference</code>, <code>measure_time</code>, <code>get_last_submission</code>, <code>find_similar_problems</code>, <code>search_knowledge</code>.</li>
+<li><b>Guard:</b> không lộ test ẩn và mã lời giải tham chiếu; chế độ Học ẩn code dài cho tới khi mở “Lời giải”; chế độ Luyện chỉ chỉ ra lỗi.</li>
+<li><b>Trajectory:</b> mỗi lượt ghi <code>traj/v1</code> (bước, tool, observation, guard) vào <code>data/trajectories/</code>, ẩn danh bằng <code>anon_id</code>.</li>
+<li><b>Ví dụ đã kiểm:</b> với bài WA, trợ lý tự sinh 5 input, tìm được phản ví dụ <code>1 10 / 5</code> (in 0, đáp án 1) trong khoảng 13 giây và chỉ hỏi gợi mở, không đưa code.</li>
+</ul>
+</section>
+
+<section class="read">
+<h2>5. Tìm kiếm ngữ nghĩa (RAG)</h2>
+<p>Model chọn qua bake-off 9 model trên dữ liệu Guidelet (<a href="https://claude.ai/artifact/9343Kh1Uc9YA9b9wRN4Pzf">báo cáo</a>): <b>Qwen3-Embedding-0.6B</b>. Kết quả: kiểm trùng đề dán vào R@1 0,93; hỏi kiến thức tiếng Việt R@10 0,97. Dùng cho kiểm trùng khi tạo đề (chỉ gợi ý, không chặn), đề tương tự (kết hợp độ giống đề và độ giống lời giải), tìm bài trong chat, và tra bài giảng có trích nguồn. Lập lại chỉ mục bằng <code>guidelet-oj rag-sync</code>.</p>
+</section>
+
+<section class="read">
+<h2>6. Cấp độ người học (RL-1)</h2>
+<ul>
+<li><b>Mô hình:</b> PFA mở rộng của <code>guidelet-experiments</code>, hệ số khoá từ run GĐ5 <code>977af0f8…</code> (fit trên 1,19 triệu lượt nộp). Năng lực θ ước lượng trực tuyến (MAP Newton và độ bất định Laplace).</li>
+<li><b>Cấp:</b> L1 θ &lt; −0,83 · L2 &lt; 0,22 · L3 &lt; 0,68 · L4 ≥ 0,68. Dưới 5 lượt nộp hiện “Chưa xếp cấp”.</li>
+<li><b>Độ khó đề:</b> tỷ lệ sai ở lần nộp đầu, tiên nghiệm Beta từ rating Codeforces (giả định), cập nhật dần theo bài nộp thật.</li>
+<li><b>Gợi ý bài:</b> vùng vừa sức P(AC lần đầu) 0,45–0,80, khám phá ε = 0,15, ghi <code>learner_decisions.jsonl</code> kèm propensity.</li>
+<li><b>PolicyService (gợi ý chủ động):</b> nối ở chế độ chỉ ghi log, nhánh <code>NONE+guard</code> (cổng R5.5 của GĐ5 không đạt). Ghi riêng lượt người học tự xin gợi ý, đánh dấu loại khỏi OPE. Log ở <code>rl1_policy_decisions.jsonl</code>.</li>
+</ul>
+</section>
+
+<section class="read">
+<h2>7. Bảo mật và vận hành</h2>
+<ul>
+<li>Đăng ký bằng mã mời (admin xem, đổi, bật/tắt trong Quản trị). Mật khẩu băm PBKDF2; cookie HttpOnly, chỉ gửi qua HTTPS khi truy cập qua tên miền.</li>
+<li>Giới hạn tần suất: đăng nhập 10 lần / 10 phút mỗi IP; 40 tin nhắn trợ lý, 120 lần chạy thử, 60 lần nộp mỗi giờ; 6 đề mới mỗi ngày.</li>
+<li>Header bảo mật (nosniff, chặn nhúng iframe, HSTS), tắt trang tài liệu API, admin bị buộc đổi mật khẩu yếu.</li>
+<li>Code người dùng chạy trong sandbox Docker của testgen, không mạng, có giới hạn thời gian và bộ nhớ.</li>
+<li>Không xoá hẳn dữ liệu: đề hoặc test bị xoá được xuất bản sao ra <code>data/aside</code>. Mọi thao tác admin ghi vào nhật ký.</li>
+<li>Lệnh vận hành trên gpu3: <code>guidelet-oj admin list|promote|demote|create</code>, <code>guidelet-oj rag-sync</code>, <code>systemctl --user status guidelet-oj guidelet-rag guidelet-tunnel</code>.</li>
+</ul>
+</section>
+
+<section>
+<h2>8. Hạn chế và việc tiếp theo</h2>
+<div class="tbl"><table>
+<thead><tr><th>Hạn chế</th><th>Ảnh hưởng</th><th>Hướng xử lý</th></tr></thead>
+<tbody>
+<tr><td>SQLite, một tiến trình; giới hạn tần suất lưu trong bộ nhớ</td><td>Không mở rộng nhiều máy; khởi động lại thì đếm lại từ đầu</td><td>Chuyển Postgres theo đặc tả H0 (cần duyệt việc tải image)</td></tr>
+<tr><td>Thời gian mỗi test gồm khoảng 0,35 s khởi động sandbox</td><td>Số ms hiển thị cao hơn thực tế</td><td>Trừ baseline hoặc chạy nhiều test trong một sandbox</td></tr>
+<tr><td>Độ khó đề lấy từ rating CF; ngưỡng cấp lấy từ người học CodeNet</td><td>Cấp L1–L4 chỉ gần đúng với người dùng Guidelet</td><td>Hiệu chỉnh lại khi có đủ bài nộp</td></tr>
+<tr><td>Chưa có chính sách RL được huấn luyện</td><td>Gợi ý bài và gợi ý chủ động vẫn theo quy tắc</td><td>Thu log có propensity, sau đó thử LinUCB / bật nhánh threshold cho một tỷ lệ nhỏ</td></tr>
+<tr><td>Dùng chung gpu3 và quota gemma4 cloud với Hậu</td><td>Tải tăng thì tranh tài nguyên</td><td>Theo dõi trong Quản trị → Tổng quan; tách máy nếu cần</td></tr>
+<tr><td>Thay đổi máy chấm (tiến độ từng test) chỉ có trên gpu3</td><td>Bản nguồn <code>wt-hyb-deploy</code> lệch</td><td>Đồng bộ và commit khi được duyệt</td></tr>
+<tr><td>Chưa có API token, chưa commit mã nguồn</td><td>Script ngoài phải dùng cookie; chưa có lịch sử phiên bản</td><td>Thêm token cá nhân; tạo repo và commit khi được duyệt</td></tr>
+</tbody></table></div>
+</section>
+</div>

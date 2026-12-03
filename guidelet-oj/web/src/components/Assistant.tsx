@@ -1,0 +1,69 @@
+import { useEffect, useRef, useState } from "react";
+import { api, sse } from "../api";
+import { Md } from "../md";
+
+type Tool = { name: string; status: string; summary?: string; ms?: number };
+type Msg = { role: "user" | "assistant"; content: string; tools?: Tool[] };
+const TOOL_VI: Record<string, string> = { hint_evidence: "Chạy code trên ví dụ", hint_diagnose: "Chẩn đoán lỗi", hint_generate: "Viết gợi ý", hint_fallback: "Chuyển sang trợ lý chung", search_knowledge: "Tra bài giảng", run_code: "Chạy code", compare_with_reference: "So với lời giải đúng", run_samples: "Chạy ví dụ",
+  get_last_submission: "Xem bài nộp gần nhất", measure_time: "Đo thời gian", find_similar_problems: "Tìm đề tương tự" };
+const HINTS = ["Gợi ý 1", "Gợi ý 2", "Gợi ý 3", "Lời giải"];
+
+export default function Assistant({ slug, grip, getCode, language, isOwner, ask, onAsked, loggedIn }: {
+  slug: string; grip: React.ReactNode; getCode: () => string; language: string; isOwner: boolean;
+  ask: string | null; onAsked: () => void; loggedIn: boolean }) {
+  const [msgs, setMsgs] = useState<Msg[]>([]); const [live, setLive] = useState<Tool[]>([]);
+  const [text, setText] = useState(""); const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"hoc" | "luyen">("hoc"); const [level, setLevel] = useState(0);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!loggedIn) return; api(`/api/problems/${slug}/assistant`).then(t => { setMsgs(t.messages); setLevel(t.hint_level); }).catch(() => {}); }, [slug, loggedIn]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs, live]);
+  useEffect(() => { if (ask && !busy) { send(ask); onAsked(); } }, [ask]);
+
+  const send = async (m: string, lvl = level, hintRequest = false) => {
+    if (!m.trim() || busy) return;
+    setMsgs(x => [...x, { role: "user", content: m }]); setText(""); setBusy(true); setLive([]);
+    const tools: Tool[] = [];
+    await sse(`/api/problems/${slug}/assistant`, { message: m, code: getCode(), language, mode: isOwner ? "tac_gia" : mode, hint_level: lvl, hint_request: hintRequest }, (ev, d) => {
+      if (ev === "tool") {
+        if (d.status === "started") tools.push({ name: d.name, status: "running" });
+        else { const t = [...tools].reverse().find(x => x.name === d.name && x.status === "running"); if (t) { t.status = "done"; t.summary = d.summary; t.ms = d.ms; } }
+        setLive([...tools]);
+      } else if (ev === "message") setMsgs(x => [...x, { role: "assistant", content: d.content, tools: [...tools] }]);
+      else if (ev === "error") setMsgs(x => [...x, { role: "assistant", content: "⚠️ " + d.message }]);
+      else if (ev === "done") { setBusy(false); setLive([]); }
+    });
+    setBusy(false);
+  };
+  const hint = (i: number) => { const lv = i + 1; setLevel(Math.max(level, lv));
+    send(i === 3 ? "Cho mình xem lời giải đầy đủ của bài này." : `Cho mình ${HINTS[i].toLowerCase()} (gợi ý bậc ${lv}, chưa lộ lời giải).`, Math.max(level, lv), i < 3); };
+  const clear = async () => { await api(`/api/problems/${slug}/assistant`, { method: "DELETE" }); setMsgs([]); setLevel(0); };
+
+  return (<>
+    <div className="ph">{grip}<b style={{ color: "var(--accent)", whiteSpace: "nowrap" }}>✦ Trợ lý</b>
+      {!isOwner && <div className="mode" role="group" aria-label="Chế độ">
+        <button className={mode === "hoc" ? "on" : ""} onClick={() => setMode("hoc")} title="Gợi ý theo bậc, không đưa lời giải">Học</button>
+        <button className={mode === "luyen" ? "on" : ""} onClick={() => setMode("luyen")} title="Chỉ chỉ ra lỗi, không gợi ý thuật toán">Luyện</button></div>}
+      {isOwner && <span className="small muted">chế độ tác giả</span>}
+      <span style={{ marginLeft: "auto" }} />
+      {msgs.length > 0 && <button className="btn ghost small" onClick={clear}>Xoá hội thoại</button>}
+    </div>
+    <div className="pc"><div className="chat">
+      {!loggedIn && <div className="msg assistant">Đăng nhập để hỏi trợ lý.</div>}
+      {loggedIn && !msgs.length && <div className="msg assistant">
+        Mình có thể chạy code của bạn, tìm test làm bài sai, ước lượng độ phức tạp và gợi ý từng bậc. Mình không đưa lời giải trừ khi bạn mở “Lời giải”.</div>}
+      {msgs.map((m, i) => m.role === "user" ? <div key={i} className="msg user">{m.content}</div> :
+        <div key={i} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {!!m.tools?.length && <div className="tools">{m.tools.map((t, j) => <div key={j}><span className="ok">✓</span>{TOOL_VI[t.name] || t.name}{t.summary ? ` · ${t.summary}` : ""}</div>)}</div>}
+          <div className="msg assistant"><Md text={m.content} /></div></div>)}
+      {busy && <div className="tools">{live.length ? live.map((t, j) => <div key={j}><span className={t.status === "done" ? "ok" : "run"}>{t.status === "done" ? "✓" : "◌"}</span>{TOOL_VI[t.name] || t.name}{t.summary ? ` · ${t.summary}` : "…"}</div>) : <div><span className="run">◌</span>Đang suy nghĩ…</div>}</div>}
+      {loggedIn && !isOwner && mode === "hoc" && <div className="hints">{HINTS.map((h, i) => <button key={h} className={level > i ? "done" : ""} disabled={busy} onClick={() => hint(i)}>{h}{i === 3 && level < 4 ? " 🔒" : ""}</button>)}</div>}
+      {loggedIn && !msgs.length && <div className="quick">
+        {["Vì sao bài mình sai?", "Code mình có bị chậm không?", "Giải thích đề giúp mình", "Gợi ý bài tương tự"].map(q => <button key={q} onClick={() => send(q)} disabled={busy}>{q}</button>)}</div>}
+      <div ref={end} />
+    </div></div>
+    {loggedIn && <form className="compose" onSubmit={e => { e.preventDefault(); send(text); }}>
+      <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Hỏi trợ lý về đề hoặc code của bạn…" aria-label="Câu hỏi cho trợ lý"
+        onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }} rows={1} />
+      <button className="btn primary" disabled={busy || !text.trim()}>Gửi</button></form>}
+  </>);
+}

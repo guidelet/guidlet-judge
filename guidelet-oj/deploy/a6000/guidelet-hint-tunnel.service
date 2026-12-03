@@ -1,0 +1,10 @@
+[Unit]
+Description=Reverse SSH tunnel: gpu3 127.0.0.1:8111/8112/8113 -> A6000 hint models + controller
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R 127.0.0.1:8111:127.0.0.1:8101 -R 127.0.0.1:8112:127.0.0.1:8102 -R 127.0.0.1:8113:127.0.0.1:8103 hau@100.119.224.107
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target

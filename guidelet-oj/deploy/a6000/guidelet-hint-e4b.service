@@ -1,0 +1,15 @@
+[Unit]
+Description=Guidelet hint model: gemma-4-E4B-it + LoRA guidelet/m2-hint-gemma4-e4b-lora (vLLM :8101)
+Conflicts=guidelet-hint-sealion.service
+
+[Service]
+Environment=HF_HOME=/mnt/thanhkhoi/gx-baseline/huggingface
+Environment=HF_HUB_OFFLINE=1
+Environment=TMPDIR=/mnt/thanhkhoi/tmp
+Environment=XDG_CACHE_HOME=/mnt/thanhkhoi/guidelet-hint/cache
+Environment=VLLM_CACHE_ROOT=/mnt/thanhkhoi/guidelet-hint/cache/vllm
+Environment=TRITON_CACHE_DIR=/mnt/thanhkhoi/guidelet-hint/cache/triton
+Environment=TORCHINDUCTOR_CACHE_DIR=/mnt/thanhkhoi/guidelet-hint/cache/inductor
+ExecStart=/mnt/thanhkhoi/vllm-gemma4/.venv/bin/vllm serve /mnt/thanhkhoi/gx-baseline/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/4ecc2ba63bcac23ba4a767fc87025b1450f84c9c --served-model-name gemma4-e4b-base --host 127.0.0.1 --port 8101 --generation-config vllm --max-model-len 8192 --dtype bfloat16 --max-num-seqs 2 --gpu-memory-utilization 0.60 --enable-lora --max-lora-rank 16 --max-loras 1 --lora-modules m2-hint-gemma4-e4b=/mnt/thanhkhoi/gx-m2-sweep/hf-verify-download-gemma4-e4b
+Restart=no
+RestartSec=30

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Lệnh quản trị Guidelet OJ trên gpu3:
+#   guidelet-oj admin list|promote|demote|create <tên>
+#   guidelet-oj rag-sync          # lập lại toàn bộ chỉ mục RAG
+cd "$HOME/guidelet-oj/api" || exit 1
+export OJ_HOME="$HOME/guidelet-oj"
+if [ "$1" = "rag-sync" ]; then exec "$HOME/guidelet-oj/.venv/bin/python" -m oj.rag_sync; fi
+exec "$HOME/guidelet-oj/.venv/bin/python" -m oj.admin_cli "$@"

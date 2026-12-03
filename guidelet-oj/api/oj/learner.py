@@ -64,9 +64,14 @@ class State:
     solved: set
 
 
-def observations(s, user_id, diff):
+def observations(s, user_id, diff, *, before=None, through=None):
     st = State([], 0, 0, {}, set())
-    for sub in s.query(db.Submission).filter_by(user_id=user_id, status="done").order_by(db.Submission.created_at):
+    query = s.query(db.Submission).filter_by(user_id=user_id, status="done")
+    if before is not None:
+        query = query.filter(db.Submission.created_at < before)
+    if through is not None:
+        query = query.filter(db.Submission.created_at <= through)
+    for sub in query.order_by(db.Submission.created_at):
         if sub.verdict not in FAIL and sub.verdict != "AC": continue
         if sub.problem_id in st.solved: continue                       # bỏ lượt nộp sau khi đã AC
         within = st.fail_by_problem.get(sub.problem_id, 0)
@@ -103,12 +108,35 @@ def predict(theta, st, d_std, within=0):
                + P["rho"] * math.log1p(st.fail_total - within) + P["b_w"] * math.log1p(within))
 
 
+def _summary(st, theta, sd):
+    confident = len(st.obs) >= MIN_OBS
+    code, name = level_of(theta) if confident else ("—", "Chưa xếp cấp")
+    i = sum(theta >= e for e in EDGES)
+    progress = None
+    if i < len(EDGES):
+        lo = EDGES[i - 1] if i > 0 else EDGES[0] - 1.0
+        progress = round(min(1, max(0, (theta - lo) / (EDGES[i] - lo))), 3)
+    return {"theta": round(theta, 3), "theta_sd": round(sd, 3), "level": code, "level_name": name,
+            "n_obs": len(st.obs), "confident": confident, "progress_to_next": progress, "source": SOURCE}
+
+
+def level_summary(user_id, *, submitted_at=None):
+    """Read-only estimate. At a submission, compare both states with the same difficulty table."""
+    with db.SessionLocal() as s:
+        diff = difficulty_table(s)
+        after = observations(s, user_id, diff, through=submitted_at)
+        summary = {**_summary(after, *map_theta(after.obs)), "min_obs": MIN_OBS}
+        if submitted_at is None:
+            return summary
+        before = observations(s, user_id, diff, before=submitted_at)
+        return summary, {**_summary(before, *map_theta(before.obs)), "min_obs": MIN_OBS}
+
+
 def assess(user_id, k=3, log_decision=False, context="problems_page"):
     with db.SessionLocal() as s:
         diff = difficulty_table(s)
         st = observations(s, user_id, diff)
         theta, sd = map_theta(st.obs)
-        code, name = level_of(theta) if len(st.obs) >= MIN_OBS else ("—", "Chưa xếp cấp")
         probs = [p for p in s.query(db.Problem).filter(db.Problem.visibility == "public", db.Problem.status == "ready")]
         tried = {sub.problem_id for sub in s.query(db.Submission.problem_id).filter_by(user_id=user_id)}
         cands = []
@@ -134,13 +162,7 @@ def assess(user_id, k=3, log_decision=False, context="problems_page"):
             pool = [c for c in zone if c not in picks] or zone
             picks[-1 if picks else 0:] = [random.choice(pool)]; explored = True
         n_zone = max(1, len(zone))
-        out = {"theta": round(theta, 3), "theta_sd": round(sd, 3), "level": code, "level_name": name, "n_obs": len(st.obs),
-               "confident": len(st.obs) >= MIN_OBS, "solved": len(st.solved), "edges": EDGES,
-               "progress_to_next": None, "recommendations": picks, "source": SOURCE}
-        i = sum(theta >= e for e in EDGES)
-        if i < 3:
-            lo_e = EDGES[i - 1] if i > 0 else EDGES[0] - 1.0
-            out["progress_to_next"] = round(min(1, max(0, (theta - lo_e) / (EDGES[i] - lo_e))), 3)
+        out = {**_summary(st, theta, sd), "solved": len(st.solved), "edges": EDGES, "recommendations": picks}
         if log_decision:
             u = s.get(db.User, user_id)
             rec = {"ts": time.time(), "anon_id": u.anon_id if u else None, "context": context, "policy": "zpd-target-eps",

@@ -1,11 +1,13 @@
 """Khu quản trị: chỉ tài khoản ADMIN. Mọi thao tác thay đổi đều ghi vào audit_log."""
-import json, secrets, time, urllib.request
+import json, os, secrets, time, urllib.request
+from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from .config import DATA, TESTGEN_URL, OLLAMA_URL, MODEL
-from . import db, judge, build, rag
+from . import db, judge, build, rag, feedback
 from .main import current_user, _hash, _sub
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -253,7 +255,7 @@ def rejudge_problem(slug: str, u=Depends(admin)):
     with db.SessionLocal() as s:
         p = _get(s, slug); ids = [x.id for x in s.query(db.Submission).filter_by(problem_id=p.id)]
         for x in s.query(db.Submission).filter_by(problem_id=p.id):
-            x.status = "queued"; x.verdict = None; x.results = []; x.passed = 0; x.error = None; x.compile_error = None
+            x.status = "queued"; x.feedback = None; x.verdict = None; x.results = []; x.passed = 0; x.error = None; x.compile_error = None
         s.commit()
     for i in ids: judge.enqueue(i)
     audit(u, "problem.rejudge", slug, count=len(ids)); return {"queued": len(ids)}
@@ -291,7 +293,7 @@ def submission(sid: str, u=Depends(admin)):
         x = s.get(db.Submission, sid)
         if not x: raise HTTPException(404, "Không có bài nộp này")
         p = s.get(db.Problem, x.problem_id); us = s.get(db.User, x.user_id)
-        d = _sub(x, True, p.title_vi or p.title_en, p.slug); d["user"] = us.username; return d
+        d = _sub(x, True, p.title_vi or p.title_en, p.slug); d["user"] = us.username; d["feedback"] = x.feedback; return d
 
 
 @router.post("/submissions/{sid}/rejudge")
@@ -299,7 +301,7 @@ def rejudge(sid: str, u=Depends(admin)):
     with db.SessionLocal() as s:
         x = s.get(db.Submission, sid)
         if not x: raise HTTPException(404, "Không có bài nộp này")
-        x.status = "queued"; x.verdict = None; x.results = []; x.passed = 0; x.error = None; x.compile_error = None; s.commit()
+        x.status = "queued"; x.feedback = None; x.verdict = None; x.results = []; x.passed = 0; x.error = None; x.compile_error = None; s.commit()
     judge.enqueue(sid); audit(u, "submission.rejudge", sid); return {"ok": True}
 
 
@@ -339,6 +341,70 @@ def trajectories(day: str | None = None, blocked: bool = False, limit: int = 100
                           "blocked": t.get("final", {}).get("guard_blocked"), "answer": (t.get("final", {}).get("text") or "")[:300],
                           "consent": t.get("user", {}).get("consent_training")})
     return {"days": [x.stem for x in files], "day": f.stem, "items": items[-limit:][::-1]}
+
+
+HINT_STATS_BYTES = 1024 * 1024
+
+
+def hint_stats(now=None):
+    now = time.time() if now is None else now
+    since = now - 7 * 86400
+    day = datetime.fromtimestamp(since).date()
+    last_day = datetime.fromtimestamp(now).date()
+    served_by, fallback_reason = Counter(), Counter()
+    truncated = False
+    while day <= last_day:
+        path = DATA / "trajectories" / f"{day.isoformat()}.jsonl"
+        day += timedelta(days=1)
+        try:
+            with path.open("rb") as f:
+                size = f.seek(0, os.SEEK_END)
+                start = max(0, size - HINT_STATS_BYTES)
+                if start:
+                    truncated = True
+                    f.seek(start - 1)
+                    if f.read(1) != b"\n":
+                        f.readline(HINT_STATS_BYTES)
+                else:
+                    f.seek(0)
+                for line in f.read(max(0, size - f.tell())).splitlines():
+                    try:
+                        row = json.loads(line)
+                        if row["schema"] != "traj/v1" or row["task"]["kind"] not in ("hint_m2", "hint_m2_auto"):
+                            continue
+                        if not since <= row["created_at"] <= now:
+                            continue
+                        meta = row["meta"]
+                        if meta.get("served_by"):
+                            served_by[meta["served_by"]] += 1
+                            fallback_reason[meta.get("fallback_reason") or "none"] += 1
+                    except (ValueError, UnicodeError, KeyError, TypeError, AttributeError):
+                        continue
+        except FileNotFoundError:
+            continue
+    return {"served_by": dict(served_by), "fallback_reason": dict(fallback_reason),
+            "truncated": truncated, "bytes_per_file": HINT_STATS_BYTES}
+
+
+@router.get("/hint-stats")
+def get_hint_stats(u=Depends(admin)):
+    return hint_stats()
+
+
+@router.get("/auto-feedback")
+def get_auto_feedback(u=Depends(admin)):
+    return {"enabled": feedback.enabled(), "env_enabled": os.environ.get("OJ_AUTO_FEEDBACK", "1") == "1"}
+
+
+class FeedbackToggle(BaseModel):
+    enabled: bool
+
+
+@router.post("/auto-feedback")
+def set_auto_feedback(r: FeedbackToggle, u=Depends(admin)):
+    db.set_setting("auto_feedback", "1" if r.enabled else "0")
+    audit(u, "auto_feedback.set", enabled=r.enabled)
+    return get_auto_feedback(u)
 
 
 # ---------- model sinh gợi ý ----------

@@ -6,9 +6,16 @@ export type Problem = Brief & { title_en: string; statement: { vi?: Section | nu
   time_limit_ms: number; memory_limit_mb: number; n_tests: number; source_note: string; source_url: string; license: string;
   status_note: string; has_reference: boolean; is_owner: boolean };
 export type TestRes = { test: number; verdict: string; ms: number; kb: number };
+export type HintSource = { served_by: string; label: string; fallback_reason: string | null; latency_s: number | null };
+export type LearnerSummary = { level: string; level_name: string; theta: number; theta_sd: number; n_obs: number;
+  min_obs: number; confident: boolean; progress_to_next: number | null; source: Record<string, string> };
+export type Feedback = { status: "pending" | "ready" | "none" | "error" | "skipped_busy" | "skipped_limit";
+  hint: string | null; served_by: string | null; fallback_reason: string | null;
+  latency_s: number | null; level: "L1"; created_at: number };
 export type Submission = { id: string; problem_slug: string; problem_title: string; language: string; status: string; verdict: string | null;
   passed: number; total: number; max_ms: number; max_kb: number; created_at: number; results?: TestRes[]; compile_error: string | null;
-  error: string | null; source?: string; user?: string };
+  error: string | null; source?: string; user?: string; learner?: LearnerSummary | null;
+  learner_before?: LearnerSummary | null; feedback?: Feedback | null };
 
 export class ApiError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 

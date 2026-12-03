@@ -4,7 +4,7 @@ Quy trình giống lúc đánh giá M2: (1) chạy code trên ví dụ để có
 (2) gemma4 chẩn đoán lỗi (diagnose prompt, không đưa cách sửa), (3) model hint được chọn viết gợi ý mức L1–L4.
 Model M2 chạy trên A6000 (vLLM + LoRA), gpu3 gọi qua đường hầm SSH 127.0.0.1:8111/8112; điều khiển nạp model qua :8113.
 """
-import json, re, time, urllib.request
+import json, logging, re, secrets, threading, time, urllib.request
 from pathlib import Path
 from .config import OLLAMA_URL, MODEL
 from . import db, judge
@@ -51,7 +51,6 @@ def log_tail(n=14):
 
 
 def start_log_sync():
-    import threading
     def loop():
         while True:
             sync_log(); time.sleep(10)
@@ -64,11 +63,44 @@ def ctl(path, body=None, timeout=8):
     with urllib.request.urlopen(req, timeout=timeout) as r: return json.load(r)
 
 
-def status():
+_status_lock = threading.Lock()
+_status_cache = (float("-inf"), {})
+
+
+def controller_status(*, refresh=False):
+    global _status_cache
+    with _status_lock:
+        at, remote = _status_cache
+        if refresh or time.monotonic() - at >= 10:
+            try:
+                remote = ctl("/status")
+                if not isinstance(remote, dict):
+                    remote = {"error": "Trạng thái A6000 không hợp lệ"}
+            except Exception:
+                remote = {"error": "Không kết nối được A6000"}
+            _status_cache = (time.monotonic(), remote)
+        return remote
+
+
+def availability(choice, remote):
+    if choice == "gemma4-cloud":
+        return None
+    state = remote.get(choice)
+    if not isinstance(state, dict) or "ready" not in state:
+        return "m2_unavailable"
+    return None if state["ready"] else "m2_not_ready"
+
+
+def loading():
+    choice = current()
+    return choice != "gemma4-cloud" and availability(choice, controller_status()) == "m2_not_ready"
+
+
+def status(*, refresh=False):
     sync_log()
-    try: remote = ctl("/status")
-    except Exception as e: remote = {"error": f"không kết nối được A6000: {str(e)[:80]}"}
-    return {"current": current(), "choices": [{"id": k, **{x: y for x, y in v.items() if x != "url"},
+    remote = controller_status(refresh=refresh)
+    choice = current()
+    return {"current": choice, "m3_loading": availability(choice, remote) == "m2_not_ready", "choices": [{"id": k, **{x: y for x, y in v.items() if x != "url"},
             "ready": True if v["kind"] == "agent" else bool(isinstance(remote, dict) and remote.get(k, {}).get("ready")),
             "loading": v["kind"] == "m2" and isinstance(remote, dict) and remote.get(k, {}).get("unit") in ("active", "activating") and not remote.get(k, {}).get("ready")}
             for k, v in CHOICES.items()], "a6000": remote, "log": log_tail()}
@@ -83,12 +115,11 @@ def select(model, actor="?"):
     try: ctl("/activate", {"model": target}, timeout=20)
     except Exception as e:
         glog(f"không gửi được lệnh tới A6000: {str(e)[:120]}", level="error"); raise
-    time.sleep(1)
-    return status()
+    return status(refresh=True)
 
 
 def fill(name, **kw):
-    t = (PROMPTS / name).read_text()
+    t = (PROMPTS / name).read_text(encoding="utf-8")
     for k, v in kw.items(): t = t.replace("{{" + k + "}}", v)
     return t
 
@@ -106,7 +137,7 @@ def last_json(text):
     return None
 
 
-def evidence(user_id, p, code, language):
+def evidence(user_id, p, code, language, *, submission=None):
     lines, verdict = [], None
     try:
         r = judge.evaluate(language, code, [(str(i), s["input"], s["output"]) for i, s in enumerate(p.samples)], p.time_limit_ms, p.memory_limit_mb)
@@ -122,7 +153,7 @@ def evidence(user_id, p, code, language):
     except Exception as e:
         lines.append(f"(không chạy được ví dụ: {str(e)[:100]})")
     with db.SessionLocal() as s:
-        sub = s.query(db.Submission).filter_by(user_id=user_id, problem_id=p.id).order_by(db.Submission.created_at.desc()).first()
+        sub = submission or s.query(db.Submission).filter_by(user_id=user_id, problem_id=p.id).order_by(db.Submission.created_at.desc()).first()
         if sub and sub.verdict:
             bad = next((t for t in sub.results if t["verdict"] != "AC"), None)
             lines.append(f"[S] latest submission: {sub.verdict}, passed {sub.passed}/{sub.total} tests" + (f", first failing hidden test #{bad['test']}" if bad else ""))
@@ -130,17 +161,28 @@ def evidence(user_id, p, code, language):
     return verdict, "\n\n".join(lines) or "null"
 
 
-def generate(user, p, code, language, level, emit):
+def generate(user, p, code, language, level, emit, *, submission=None):
     """Trả (hint_text, meta). level: 1..4."""
-    choice = current(); cfg = CHOICES[choice]
+    choice = current()
+    cfg = CHOICES.get(choice, {})
+    t0 = time.monotonic()
+    lv = f"L{max(1, min(4, level))}"
+    meta = {"hint_model": choice, "hf": cfg.get("hf"), "level": lv, "prompt_version": "m2-pilot-v1",
+            "served_by": "fallback:agent", "fallback_reason": None, "latency_s": 0}
+    if choice == "gemma4-cloud":
+        return None, meta
+    reason = availability(choice, controller_status())
+    if reason:
+        meta.update(fallback_reason=reason, latency_s=round(time.monotonic() - t0, 1))
+        return None, meta
     st = (p.statement or {}).get("en") or (p.statement or {}).get("vi") or {}
     prob = f"{p.title_en or p.title_vi}\n\n{st.get('legend','')}\n\nInput\n{st.get('input','')}\n\nOutput\n{st.get('output','')}\n\n" + \
            "\n".join(f"Sample {i+1} input:\n{s['input']}\nSample {i+1} output:\n{s['output']}" for i, s in enumerate(p.samples[:3])) + \
            f"\n\nTime limit {p.time_limit_ms} ms, memory limit {p.memory_limit_mb} MB."
     numbered = "\n".join(f"{i:>3}| {l}" for i, l in enumerate(code.splitlines(), 1))
-    lang = LANG.get(language, language); t0 = time.time()
+    lang = LANG.get(language, language)
     emit("tool", {"name": "hint_evidence", "status": "started"})
-    verdict, ev = evidence(user.id, p, code, language)
+    verdict, ev = evidence(user.id, p, code, language, submission=submission)
     emit("tool", {"name": "hint_evidence", "status": "finished", "summary": verdict or "không thấy lỗi ở ví dụ"})
     emit("tool", {"name": "hint_diagnose", "status": "started"})
     try:
@@ -153,24 +195,68 @@ def generate(user, p, code, language, level, emit):
         diag = {"status": "uncertain", "error": str(e)[:100]}
     emit("tool", {"name": "hint_diagnose", "status": "finished", "summary": diag.get("status", "?")})
     target = f"{diag.get('issue_id', 'unknown')}: {diag.get('relevant_region', '')}".strip()
-    lv = f"L{max(1, min(4, level))}"
-    url, model = (cfg["url"], choice) if cfg["kind"] == "m2" else (OLLAMA_URL, MODEL)
     emit("tool", {"name": "hint_generate", "status": "started", "model": choice})
-    meta = {"hint_model": choice, "hf": cfg.get("hf"), "level": lv, "diagnosis": diag, "verdict": verdict, "prompt_version": "m2-pilot-v1"}
+    meta.update(diagnosis=diag, verdict=verdict)
     try:
-        h_txt = chat(url, model, [{"role": "system", "content": fill("hint_system.txt", language=lang)},
+        h_txt = chat(cfg["url"], choice, [{"role": "system", "content": fill("hint_system.txt", language=lang)},
                                   {"role": "user", "content": fill("hint_user.txt", problem_statement_including_constraints_and_samples=prob, numbered_student_code=numbered,
                                                                    verdict_or_null=verdict or "null", evidence_or_null=ev,
                                                                    issue_id_and_relevant_region_without_a_repair=target,
                                                                    validated_diagnostic_record=json.dumps(diag, ensure_ascii=False), level=lv)}],
-                     extra={"chat_template_kwargs": {"enable_thinking": False}} if cfg["kind"] == "m2" else None)
+                     extra={"chat_template_kwargs": {"enable_thinking": False}})
         out = last_json(h_txt) or {}
     except Exception as e:
-        emit("tool", {"name": "hint_generate", "status": "finished", "summary": "lỗi: " + str(e)[:80]}); meta["error"] = str(e)[:200]
+        emit("tool", {"name": "hint_generate", "status": "finished", "summary": "Lỗi mô hình gợi ý"})
+        meta.update(error=type(e).__name__, fallback_reason="m2_error", latency_s=round(time.monotonic() - t0, 1))
         return None, meta
-    meta["raw_status"] = out.get("status"); meta["latency_s"] = round(time.time() - t0, 1)
-    emit("tool", {"name": "hint_generate", "status": "finished", "summary": f"{CHOICES[choice]['label'].split(' (')[0]} · {meta['latency_s']} s"})
-    if out.get("status") == "ok" and out.get("hint"):
+    meta.update(raw_status=out.get("status"), latency_s=round(time.monotonic() - t0, 1))
+    emit("tool", {"name": "hint_generate", "status": "finished", "summary": f"{cfg['label']} · {meta['latency_s']} s"})
+    if out.get("status") == "ok" and isinstance(out.get("hint"), str) and out["hint"].strip():
+        meta["served_by"] = f"m2:{choice}"
         return out["hint"], meta
-    return ("Mình chưa đủ bằng chứng để đưa gợi ý chắc chắn ở mức này. Bạn thử chạy code trên test tự tạo hoặc nộp bài, rồi xin gợi ý lại nhé."
-            if out.get("status") == "insufficient_evidence" else None), meta
+    if out.get("status") == "insufficient_evidence":
+        meta.update(served_by=f"m2:{choice}", fallback_reason="insufficient_evidence_shown")
+        return "Mình chưa đủ bằng chứng để đưa gợi ý chắc chắn ở mức này. Bạn thử chạy code trên test tự tạo hoặc nộp bài, rồi xin gợi ý lại nhé.", meta
+    meta["fallback_reason"] = "m2_error"
+    return None, meta
+
+
+def source(meta):
+    served_by = meta["served_by"]
+    return {"served_by": served_by, "label": CHOICES.get(served_by.removeprefix("m2:"), {}).get("label", "Trợ lý chung"),
+            "latency_s": meta["latency_s"], "fallback_reason": meta["fallback_reason"]}
+
+
+def answer(user, problem, code, language, level, mode, emit, fallback, *, submission=None):
+    """Share source reporting and the fallback path across requested and automatic hints."""
+    from . import agent
+    auto = submission is not None
+    t0 = time.monotonic()
+    text, meta = None, {"served_by": "fallback:agent", "fallback_reason": None, "latency_s": 0}
+    try:
+        if auto:
+            text, meta = generate(user, problem, code, language, level, emit, submission=submission)
+        else:
+            text, meta = generate(user, problem, code, language, level, emit)
+        if text is None:
+            if meta["fallback_reason"] == "m2_not_ready":
+                emit("hint_status", {"m3_loading": True})
+            if meta["fallback_reason"]:
+                emit("tool", {"name": "hint_fallback", "status": "finished", "summary": "dùng trợ lý chung"})
+            text = fallback()
+            meta["latency_s"] = round(time.monotonic() - t0, 1)
+        emit("hint_source", source(meta))
+        return text, meta
+    finally:
+        record = {"schema": "traj/v1", "id": db.nid("trj"), "source": "prod", "created_at": time.time(),
+                  "task": {"kind": "hint_m2_auto" if auto else "hint_m2", "problem": problem.slug, "mode": mode, "hint_level": level},
+                  "request_origin": "system_auto_after_submit" if auto else "student_requested",
+                  "user": {"anon_id": user.anon_id, "consent_training": user.consent_training},
+                  "meta": meta, "final": {"text": text}}
+        if auto:
+            record.update(exclude_from_ope=True, submission_id=submission.id)
+        try:
+            with open(agent.TRAJ / time.strftime("%Y-%m-%d.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError:
+            logging.getLogger(__name__).exception("hint trajectory")

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { api, sse } from "../api";
+import { api, sse, HintSource } from "../api";
 import { Md } from "../md";
+import { HintCredit, loadingHint } from "./SubmissionFeedback";
 
 type Tool = { name: string; status: string; summary?: string; ms?: number };
-type Msg = { role: "user" | "assistant"; content: string; tools?: Tool[] };
+type Msg = { role: "user" | "assistant"; content: string; tools?: Tool[]; hint_source?: HintSource };
 const TOOL_VI: Record<string, string> = { hint_evidence: "Chạy code trên ví dụ", hint_diagnose: "Chẩn đoán lỗi", hint_generate: "Viết gợi ý", hint_fallback: "Chuyển sang trợ lý chung", search_knowledge: "Tra bài giảng", run_code: "Chạy code", compare_with_reference: "So với lời giải đúng", run_samples: "Chạy ví dụ",
   get_last_submission: "Xem bài nộp gần nhất", measure_time: "Đo thời gian", find_similar_problems: "Tìm đề tương tự" };
 const HINTS = ["Gợi ý 1", "Gợi ý 2", "Gợi ý 3", "Lời giải"];
@@ -14,8 +15,17 @@ export default function Assistant({ slug, grip, getCode, language, isOwner, ask,
   const [msgs, setMsgs] = useState<Msg[]>([]); const [live, setLive] = useState<Tool[]>([]);
   const [text, setText] = useState(""); const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"hoc" | "luyen">("hoc"); const [level, setLevel] = useState(0);
+  const [loading, setLoading] = useState(false);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!loggedIn) return; api(`/api/problems/${slug}/assistant`).then(t => { setMsgs(t.messages); setLevel(t.hint_level); }).catch(() => {}); }, [slug, loggedIn]);
+  useEffect(() => { if (!loggedIn) return; api(`/api/problems/${slug}/assistant`).then(t => { setMsgs(t.messages); setLevel(t.hint_level); setLoading(t.m3_loading); }).catch(() => {}); }, [slug, loggedIn]);
+  useEffect(() => {
+    if (!loggedIn || isOwner || !loading) return;
+    let stop = false;
+    const timer = setInterval(() => {
+      api("/api/hint-status").then(t => { if (!stop) setLoading(t.m3_loading); }).catch(() => {});
+    }, 10000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [loggedIn, isOwner, loading]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs, live]);
   useEffect(() => { if (ask && !busy) { send(ask); onAsked(); } }, [ask]);
 
@@ -23,12 +33,15 @@ export default function Assistant({ slug, grip, getCode, language, isOwner, ask,
     if (!m.trim() || busy) return;
     setMsgs(x => [...x, { role: "user", content: m }]); setText(""); setBusy(true); setLive([]);
     const tools: Tool[] = [];
+    let source: HintSource | undefined;
     await sse(`/api/problems/${slug}/assistant`, { message: m, code: getCode(), language, mode: isOwner ? "tac_gia" : mode, hint_level: lvl, hint_request: hintRequest }, (ev, d) => {
       if (ev === "tool") {
         if (d.status === "started") tools.push({ name: d.name, status: "running" });
         else { const t = [...tools].reverse().find(x => x.name === d.name && x.status === "running"); if (t) { t.status = "done"; t.summary = d.summary; t.ms = d.ms; } }
         setLive([...tools]);
-      } else if (ev === "message") setMsgs(x => [...x, { role: "assistant", content: d.content, tools: [...tools] }]);
+      } else if (ev === "hint_status") setLoading(d.m3_loading);
+      else if (ev === "hint_source") { source = d; setLoading(d.fallback_reason === "m2_not_ready"); }
+      else if (ev === "message") setMsgs(x => [...x, { role: "assistant", content: d.content, tools: [...tools], hint_source: source }]);
       else if (ev === "error") setMsgs(x => [...x, { role: "assistant", content: "⚠️ " + d.message }]);
       else if (ev === "done") { setBusy(false); setLive([]); }
     });
@@ -54,8 +67,9 @@ export default function Assistant({ slug, grip, getCode, language, isOwner, ask,
       {msgs.map((m, i) => m.role === "user" ? <div key={i} className="msg user">{m.content}</div> :
         <div key={i} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {!!m.tools?.length && <div className="tools">{m.tools.map((t, j) => <div key={j}><span className="ok">✓</span>{TOOL_VI[t.name] || t.name}{t.summary ? ` · ${t.summary}` : ""}</div>)}</div>}
-          <div className="msg assistant"><Md text={m.content} /></div></div>)}
+          <div className="msg assistant"><Md text={m.content} />{m.hint_source && <HintCredit source={m.hint_source} />}</div></div>)}
       {busy && <div className="tools">{live.length ? live.map((t, j) => <div key={j}><span className={t.status === "done" ? "ok" : "run"}>{t.status === "done" ? "✓" : "◌"}</span>{TOOL_VI[t.name] || t.name}{t.summary ? ` · ${t.summary}` : "…"}</div>) : <div><span className="run">◌</span>Đang suy nghĩ…</div>}</div>}
+      {loggedIn && !isOwner && mode === "hoc" && loading && <p className="small muted" role="status">{loadingHint}</p>}
       {loggedIn && !isOwner && mode === "hoc" && <div className="hints">{HINTS.map((h, i) => <button key={h} className={level > i ? "done" : ""} disabled={busy} onClick={() => hint(i)}>{h}{i === 3 && level < 4 ? " 🔒" : ""}</button>)}</div>}
       {loggedIn && !msgs.length && <div className="quick">
         {["Vì sao bài mình sai?", "Code mình có bị chậm không?", "Giải thích đề giúp mình", "Gợi ý bài tương tự"].map(q => <button key={q} onClick={() => send(q)} disabled={busy}>{q}</button>)}</div>}

@@ -48,11 +48,13 @@ def run_operation(body, timeout=1800, on_progress=None):
 
 
 def judge_submission(sub_id):
+    from . import feedback
+
     with db.SessionLocal() as s:
         sub = s.get(db.Submission, sub_id); p = s.get(db.Problem, sub.problem_id)
         tests = s.query(db.Testcase).filter_by(problem_id=p.id).order_by(db.Testcase.ordinal).all()
         tests = [(t.ordinal, t.input_text, t.expected_output) for t in tests]
-        sub.status = "judging"; s.commit()
+        sub.status = "judging"; sub.feedback = None; s.commit()
         lang, src, tl, ml, chk = sub.language, sub.source, p.time_limit_ms, p.memory_limit_mb, p.checker
     results, ce = [], None
     try:
@@ -90,7 +92,8 @@ def judge_submission(sub_id):
             else:
                 bad = next((r["verdict"] for r in results if r["verdict"] != "AC"), None)
                 sub.verdict = bad or ("AC" if sub.passed == len(tests) else "WA")
-            sub.status = "done"; sub.finished_at = time.time(); s.commit()
+            sub.status = "done"; sub.finished_at = time.time()
+            feedback.finish_judging(s, sub)
             uid, pid, v = sub.user_id, sub.problem_id, sub.verdict
         if v in ("WA", "TLE", "MLE", "RE"):
             from . import policy_log

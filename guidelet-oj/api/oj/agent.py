@@ -68,7 +68,8 @@ def _short(s, n=1500):
 
 
 class Env:
-    def __init__(self, user_id, problem, code, language):
+    def __init__(self, user_id, problem, code, language, submission=None):
+        self.submission = submission
         self.user_id, self.p, self.code, self.lang = user_id, problem, code, language
 
     def run_code(self, stdin, source=None, language=None):
@@ -103,7 +104,7 @@ class Env:
 
     def get_last_submission(self):
         with db.SessionLocal() as s:
-            sub = s.query(db.Submission).filter_by(user_id=self.user_id, problem_id=self.p.id).order_by(db.Submission.created_at.desc()).first()
+            sub = self.submission or s.query(db.Submission).filter_by(user_id=self.user_id, problem_id=self.p.id).order_by(db.Submission.created_at.desc()).first()
             if not sub: return {"none": True}
             first_bad = next((r for r in sub.results if r["verdict"] != "AC"), None)
             return {"verdict": sub.verdict, "passed": sub.passed, "total": sub.total, "language": sub.language,
@@ -158,7 +159,7 @@ def guard_answer(text, mode, level):
     return CODE_BLOCK.sub(rep, text), blocked
 
 
-def run(user, problem, thread, user_msg, code, language, mode, level, emit):
+def run(user, problem, thread, user_msg, code, language, mode, level, emit, *, submission=None):
     """Chạy một lượt; emit(event, data) đẩy SSE. Trả câu trả lời cuối."""
     st = problem.statement.get("vi") or problem.statement.get("en") or {}
     ctx = (f"# Đề: {problem.title_vi or problem.title_en}\nGiới hạn: {problem.time_limit_ms} ms, {problem.memory_limit_mb} MB\n\n"
@@ -170,7 +171,7 @@ def run(user, problem, thread, user_msg, code, language, mode, level, emit):
     for m in thread.messages[-10:]:
         msgs.append({"role": m["role"], "content": m["content"]})
     msgs.append({"role": "user", "content": user_msg})
-    env = Env(user.id, problem, code, language)
+    env = Env(user.id, problem, code, language, submission)
     traj = {"schema": "traj/v1", "id": "trj_" + secrets.token_hex(8), "created_at": time.time(), "source": "prod",
             "task": {"kind": "solve_chat", "problem": problem.slug, "mode": mode, "hint_level": level},
             "user": {"anon_id": user.anon_id, "consent_training": user.consent_training},
@@ -202,7 +203,8 @@ def run(user, problem, thread, user_msg, code, language, mode, level, emit):
         except Exception: answer = "Mình chưa kịp kết luận trong giới hạn bước. Bạn hỏi lại cụ thể hơn nhé."
     answer, blocked = guard_answer(answer, mode, level)
     traj["final"] = {"text": answer, "guard_blocked": blocked}; traj["wall_ms"] = int((time.time() - t0) * 1000)
-    with open(TRAJ / time.strftime("%Y-%m-%d.jsonl"), "a") as f: f.write(json.dumps(traj, ensure_ascii=False) + "\n")
+    if submission is None:
+        with open(TRAJ / time.strftime("%Y-%m-%d.jsonl"), "a") as f: f.write(json.dumps(traj, ensure_ascii=False) + "\n")
     return answer
 
 

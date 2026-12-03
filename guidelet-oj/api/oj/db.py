@@ -92,6 +92,7 @@ class Submission(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[float] = mapped_column(Float, default=now, index=True)
     finished_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    feedback: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class Layout(Base):
@@ -146,6 +147,7 @@ class AuditLog(Base):
 
 # cột thêm sau lần tạo bảng đầu tiên (SQLite không tự thêm cột)
 _ADDED = {"users": [("active", "BOOLEAN NOT NULL DEFAULT 1"), ("must_change_password", "BOOLEAN NOT NULL DEFAULT 0")],
+          "submissions": [("feedback", "JSON")],
           "threads": [("title", "VARCHAR(120) NOT NULL DEFAULT ''"), ("draft", "JSON")]}
 
 

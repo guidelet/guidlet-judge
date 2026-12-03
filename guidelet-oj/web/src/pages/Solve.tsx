@@ -1,3 +1,4 @@
+import { SubmissionFeedback } from "../components/SubmissionFeedback";
 import { useEffect, useRef, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import Editor from "@monaco-editor/react";
@@ -37,11 +38,25 @@ export default function Solve() {
   const loadSubs = () => me && api<Submission[]>(`/api/submissions?problem=${slug}`).then(setSubs).catch(() => {});
   useEffect(() => { loadSubs(); }, [slug, me]);
   useEffect(() => { if (tab === "similar" && !similar) api(`/api/problems/${slug}/similar`).then(setSimilar).catch(() => {}); }, [tab]);
-  useEffect(() => {  // theo dõi bài nộp đang chấm
-    if (!sub || sub.status === "done" || sub.status === "error") return;
-    const t = setInterval(() => api<Submission>(`/api/submissions/${sub.id}`).then(s => { setSub(s); if (s.status === "done" || s.status === "error") loadSubs(); }), 700);
-    return () => clearInterval(t);
-  }, [sub?.id, sub?.status]);
+  useEffect(() => {
+    if (!sub?.id || sub.status === "error" || (sub.status === "done" && sub.feedback?.status !== "pending")) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await api<Submission>(`/api/submissions/${sub.id}`);
+        if (stopped) return;
+        setSub(next);
+        if (next.status !== sub.status && (next.status === "done" || next.status === "error")) loadSubs();
+        if (next.status === "error" || (next.status === "done" && next.feedback?.status !== "pending")) return;
+      } catch {
+        if (stopped) return;
+      }
+      timer = setTimeout(poll, sub.status === "done" ? 1500 : 700);
+    };
+    timer = setTimeout(poll, sub.status === "done" ? 1500 : 700);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [sub?.id, sub?.status, sub?.feedback?.status]);
 
   if (err) return <div className="page empty">{err} · <Link to="/bai-tap">Về danh sách bài</Link></div>;
   if (!p) return <Loading label="Đang tải đề" />;
@@ -132,6 +147,7 @@ export default function Solve() {
               <div className="sq">{Array.from({ length: sub.total }, (_, i) => { const r = sub.results?.find(x => x.test === i + 1); const now = !r && !sub.verdict && sub.status === "judging" && i === (sub.results?.length || 0); return <i key={i} className={(r?.verdict || "") + (now ? " cur" : "")} title={r ? `Test ${i + 1}: ${r.verdict} · ${r.ms} ms` : `Test ${i + 1}`} />; })}</div>
               {sub.compile_error && <pre className="out">{sub.compile_error}</pre>}
               {sub.error && <p className="err">Lỗi hệ thống khi chấm: {sub.error}</p>}
+              <SubmissionFeedback submission={sub} />
               {sub.verdict && sub.verdict !== "AC" && sub.verdict !== "IE" && <div className="aicta"><span>✦</span>
                 <span>{sub.verdict === "TLE" ? "Bài chạy quá thời gian. Trợ lý có thể đo độ phức tạp của code." : sub.verdict === "CE" ? "Trợ lý có thể giải thích lỗi biên dịch." : "Trợ lý có thể tìm test nhỏ làm bài sai."}</span>
                 <button onClick={() => setAsk(sub.verdict === "TLE" ? "Bài mình bị TLE, vì sao vậy?" : sub.verdict === "CE" ? "Giải thích lỗi biên dịch giúp mình." : `Bài mình bị ${sub.verdict}, tìm giúp mình test làm sai.`)}>Hỏi trợ lý</button></div>}

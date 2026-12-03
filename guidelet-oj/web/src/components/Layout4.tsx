@@ -24,10 +24,11 @@ function initialLayout(): Layout {
   return defaultLayout();
 }
 
-export default function Layout4({ panels, renderChat, failedSubmissionId, question }: {
+export default function Layout4({ panels, renderChat, feedbackSubmissionId, question, openRequest }: {
   panels: Record<Exclude<PanelId, "chat">, ReactNode>;
   renderChat: (closeControl: ReactNode, open: boolean) => ReactNode;
-  failedSubmissionId?: string;
+  feedbackSubmissionId?: string;
+  openRequest: number;
   question: string | null;
 }) {
   const [layout, setLayout] = useState(initialLayout);
@@ -48,14 +49,18 @@ export default function Layout4({ panels, renderChat, failedSubmissionId, questi
   }, [layout]);
 
   useEffect(() => {
-    if (!failedSubmissionId || openedFor.current.has(failedSubmissionId)) return;
-    openedFor.current.add(failedSubmissionId);
+    if (!feedbackSubmissionId || openedFor.current.has(feedbackSubmissionId)) return;
+    openedFor.current.add(feedbackSubmissionId);
     setLayout(previous => previous.drawerOpen ? previous : { ...previous, drawerOpen: true, preset: "" });
-  }, [failedSubmissionId]);
+  }, [feedbackSubmissionId]);
 
   useEffect(() => {
     if (question) setLayout(previous => previous.drawerOpen ? previous : { ...previous, drawerOpen: true, preset: "" });
   }, [question]);
+
+  useEffect(() => {
+    if (openRequest) setLayout(previous => previous.drawerOpen ? previous : { ...previous, drawerOpen: true, preset: "" });
+  }, [openRequest]);
 
   const toggleDrawer = (drawerOpen: boolean) => {
     focusAfterToggle.current = true;

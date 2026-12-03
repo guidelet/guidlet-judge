@@ -6,6 +6,7 @@ import { Md } from "../md";
 import { useApp, tagVi } from "../App";
 import Layout4 from "../components/Layout4";
 import Assistant from "../components/Assistant";
+import { improvementEvidence } from "../components/SubmissionFeedback";
 import { Loading } from "../components/Brand";
 
 type RunRes = { compile_error?: string; results: { id: string; verdict: string; stdout: string; stderr: string; ms: number; input?: string; expected?: string }[] };
@@ -23,6 +24,7 @@ export default function Solve() {
   const [sub, setSub] = useState<Submission | null>(null); const [subs, setSubs] = useState<Submission[]>([]);
   const [showTags, setShowTags] = useState(false); const [vi, setVi] = useState(true);
   const [ask, setAsk] = useState<string | null>(null); const [similar, setSimilar] = useState<Record<string, Brief[]> | null>(null);
+  const [openRequest, requestDrawer] = useState(0);
 
   // trang làm bài chiếm đúng một màn hình: khoá cuộn trang, từng khung tự cuộn
   useEffect(() => { document.documentElement.classList.add("lockscroll"); window.scrollTo(0, 0); return () => document.documentElement.classList.remove("lockscroll"); }, []);
@@ -83,11 +85,14 @@ export default function Solve() {
   };
   const tagsHidden = p.status !== "ac" && !showTags;
   const firstBad = sub?.results?.find(r => r.verdict !== "AC");
+  const quality = sub?.quality;
+  const improvementCount = improvementEvidence(quality).length;
+  const hasLowLevel = quality && [quality.B1, quality.B2, quality.B3].some(({ level }) => level === 1 || level === 2);
 
   return (
     <div className="ws-wrap">
-      <Layout4 question={ask}
-        failedSubmissionId={sub?.problem_slug === slug && sub.status === "done" && sub.verdict && sub.verdict !== "AC" ? sub.id : undefined}
+      <Layout4 question={ask} openRequest={openRequest}
+        feedbackSubmissionId={sub?.problem_slug === slug && sub.status === "done" && sub.verdict && (sub.verdict !== "AC" || hasLowLevel) ? sub.id : undefined}
         renderChat={(closeControl, open) => <Assistant key={slug} slug={slug} closeControl={closeControl} open={open} getCode={() => codeRef.current} language={lang} isOwner={p.is_owner} ask={ask} onAsked={() => setAsk(null)} loggedIn={!!me} submission={sub?.problem_slug === slug ? sub : null} />}
         panels={{
         stmt: <>
@@ -166,6 +171,10 @@ export default function Solve() {
                 <span>{sub.verdict === "TLE" ? "Bài chạy quá thời gian. Trợ lý có thể đo độ phức tạp của code." : sub.verdict === "CE" ? "Trợ lý có thể giải thích lỗi biên dịch." : "Trợ lý có thể tìm test nhỏ làm bài sai."}</span>
                 <button onClick={() => setAsk(sub.verdict === "TLE" ? "Bài mình bị TLE, vì sao vậy?" : sub.verdict === "CE" ? "Giải thích lỗi biên dịch giúp mình." : `Bài mình bị ${sub.verdict}, tìm giúp mình test làm sai.`)}>Hỏi trợ lý</button></div>}
               {sub.verdict === "AC" && <div className="aicta"><span>✓</span><span>Chính xác! Thử một bài cùng ý tưởng nhưng khó hơn.</span><button onClick={() => setTab("similar")}>Xem bài tương tự</button></div>}
+              {sub.verdict === "AC" && improvementCount > 0 && <div className="aicta">
+                <span>Có {improvementCount} điểm có thể cải thiện về cách viết code.</span>
+                <button aria-label="Xem trong Trợ lý" onClick={() => requestDrawer(value => value + 1)}>Xem trong Trợ lý</button>
+              </div>}
               {sub.id && <Link className="small" to={`/bai-nop/${sub.id}`}>Xem chi tiết bài nộp</Link>}</>)}
           </div></div></>,
       }} />

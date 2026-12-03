@@ -151,6 +151,15 @@ const feedbackLevels = {
   4: "Vượt mức cần thiết",
 } as const;
 
+const criteria = ["B1", "B2", "B3"] as const;
+
+export function improvementEvidence(quality?: Quality | null) {
+  if (!quality) return [];
+  return ([1, 2] as const).flatMap(level => criteria
+    .filter(key => quality[key].level === level)
+    .flatMap(key => quality[key].evidence.map((evidence, index) => ({ ...evidence, key, index }))));
+}
+
 function lineRanges(lines: number[]) {
   const ranges: { start: number; end: number }[] = [];
   for (const line of [...new Set(lines)].sort((a, b) => a - b)) {
@@ -168,10 +177,9 @@ export function AssistantSubmissionReport({ report, at }: { report: SubmissionRe
   const verdict = VERDICT_VI[report.verdict] || report.verdict;
   const estimate = report.learner;
   const quality = report.quality;
-  const criteria = ["B1", "B2", "B3"] as const;
-  const issues = ([1, 2] as const).flatMap(level => criteria
-    .filter(key => quality?.[key].level === level)
-    .flatMap(key => (quality?.[key].evidence ?? []).map((evidence, index) => ({ ...evidence, key, index }))));
+  const issues = improvementEvidence(quality);
+  const issueLine = ({ line, end, note, key, index }: typeof issues[number]) =>
+    <li key={`${key}-${index}`}>Dòng {line}{end && end !== line ? `–${end}` : ""} · {note}</li>;
   const signals = report.diagnosis?.signals;
   const diagnostic = report.wording?.diagnosis || (signals
     ? `S2: ${signals.S2} · ${signals.S4?.group ?? "Chưa có dữ liệu phán quyết"}${signals.S4?.pass_band ? ` · Qua ${signals.S4.pass_band} test` : ""}`
@@ -180,12 +188,17 @@ export function AssistantSubmissionReport({ report, at }: { report: SubmissionRe
   return <article aria-label={heading}>
     <div className="workspace-feedback-title"><strong>{heading}</strong><span className={`v ${report.verdict}`} title={verdict}>{report.verdict}</span></div>
     <p className="workspace-feedback-summary">{diagnostic}</p>
+    {issues.length > 0 && <section aria-label="Cần sửa nhanh">
+      <strong>Cần sửa</strong>
+      <ul>{issues.slice(0, 3).map(issueLine)}</ul>
+      {issues.length > 3 && <p>và {issues.length - 3} mục khác</p>}
+      <p className="small muted">Ước lượng tự động, có thể sai; không dùng làm điểm chính thức.</p>
+    </section>}
     <details className="workspace-feedback-details">
       <summary>Chi tiết phản hồi</summary>
       <section aria-label="Cần sửa">
         <strong>Cần sửa</strong>
-        {issues.length > 0 ? issues.map(({ line, end, note, key, index }) =>
-          <p key={`${key}-${index}`}>Dòng {line}{end && end !== line ? `–${end}` : ""} · {note}</p>)
+        {issues.length > 0 ? <ul>{issues.map(issueLine)}</ul>
           : <p>{quality ? "Không phát hiện vấn đề rõ ràng về trình bày và cấu trúc." : "Chưa có đánh giá chất lượng code."}</p>}
       </section>
       <details>

@@ -319,3 +319,15 @@ html.lockscroll .ws-wrap{height:calc(100dvh - 44px)}
 .hintopt:first-of-type{border-top:0}
 
 .swlog{max-height:220px;font-size:11.5px;margin:8px 0}
+
+.workspace-test-data{table-layout:fixed;width:100%}
+.workspace-test-data td{vertical-align:top}
+.workspace-test-data pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.workspace-feedback.msg{max-width:100%;border-radius:9px}
+.workspace-feedback-title{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.workspace-feedback-summary{margin:8px 0;color:var(--ink)}
+.workspace-feedback-details summary{cursor:pointer;font-weight:600;color:var(--ink);padding:5px 2px}
+.workspace-feedback-details>details{border-top:1px solid var(--line);padding-left:8px}
+.workspace-feedback-scores{display:flex;flex-wrap:wrap;gap:8px}
+.workspace-feedback-scores>div{padding:4px 8px;background:var(--sunk);border-radius:6px}
+.workspace-feedback-scores dd{margin:0}

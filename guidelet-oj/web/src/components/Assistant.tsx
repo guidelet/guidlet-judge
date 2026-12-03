@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { api, sse, HintSource, SubmissionReport } from "../api";
+import { api, sse, HintSource, Submission, SubmissionReport } from "../api";
 import { Md } from "../md";
 import { AssistantSubmissionReport, HintCredit, loadingHint } from "./SubmissionFeedback";
 
 type Tool = { name: string; status: string; summary?: string; ms?: number };
-type Msg = { role: "user" | "assistant"; content: string; tools?: Tool[]; hint_source?: HintSource; submission_report?: string; report?: SubmissionReport };
+type Msg = { role: "user" | "assistant"; content: string; tools?: Tool[]; hint_source?: HintSource; submission_report?: string; at?: number; report?: SubmissionReport };
 const TOOL_VI: Record<string, string> = { hint_evidence: "Chạy code trên ví dụ", hint_diagnose: "Chẩn đoán lỗi", hint_generate: "Viết gợi ý", hint_fallback: "Chuyển sang trợ lý chung", search_knowledge: "Tra bài giảng", run_code: "Chạy code", compare_with_reference: "So với lời giải đúng", run_samples: "Chạy ví dụ",
   get_last_submission: "Xem bài nộp gần nhất", measure_time: "Đo thời gian", find_similar_problems: "Tìm đề tương tự" };
 const HINTS = ["Gợi ý 1", "Gợi ý 2", "Gợi ý 3", "Lời giải"];
 
-export default function Assistant({ slug, getCode, language, isOwner, ask, onAsked, loggedIn, reportKey }: {
+export default function Assistant({ slug, getCode, language, isOwner, ask, onAsked, loggedIn, submission }: {
   slug: string; getCode: () => string; language: string; isOwner: boolean;
-  ask: string | null; onAsked: () => void; loggedIn: boolean; reportKey?: string }) {
+  ask: string | null; onAsked: () => void; loggedIn: boolean; submission: Submission | null }) {
+  const reportKey = submission?.feedback?.report ? submission.id : undefined;
   const [msgs, setMsgs] = useState<Msg[]>([]); const [live, setLive] = useState<Tool[]>([]);
   const [text, setText] = useState(""); const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"hoc" | "luyen">("hoc"); const [level, setLevel] = useState(0);
@@ -45,7 +46,7 @@ export default function Assistant({ slug, getCode, language, isOwner, ask, onAsk
     }, 10000);
     return () => { stop = true; clearInterval(timer); };
   }, [loggedIn, isOwner, loading]);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs, live]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs, live, submission?.id, submission?.status, reportKey]);
   useEffect(() => { if (ask && !busy) { send(ask); onAsked(); } }, [ask]);
 
   const send = async (m: string, lvl = level, hintRequest = false) => {
@@ -73,6 +74,18 @@ export default function Assistant({ slug, getCode, language, isOwner, ask, onAsk
     send(i === 3 ? "Cho mình xem lời giải đầy đủ của bài này." : `Cho mình ${HINTS[i].toLowerCase()} (gợi ý bậc ${lv}, chưa lộ lời giải).`, Math.max(level, lv), i < 3); };
   const clear = async () => { await api(`/api/problems/${slug}/assistant`, { method: "DELETE" }); setMsgs([]); setLevel(0); };
 
+  let messages = msgs;
+  if (submission?.status === "done" && submission.verdict && !msgs.some(m => m.submission_report === submission.id)) {
+    const { verdict, passed, total, learner, quality, diagnosis, knowledge, feedback } = submission;
+    messages = [...msgs, {
+      role: "assistant", content: "", submission_report: submission.id, at: submission.created_at,
+      report: {
+        verdict, passed, total, first_failed_test: null, learner: learner ?? null, quality, diagnosis, knowledge,
+        has_hint: !!feedback?.hint, hint_unavailable: null, ...feedback?.report, hint: feedback?.hint,
+      },
+    }];
+  }
+
   return (<>
     <div className="ph"><b style={{ color: "var(--accent)", whiteSpace: "nowrap" }}>✦ Trợ lý</b>
       {!isOwner && <div className="mode" role="group" aria-label="Chế độ">
@@ -84,16 +97,16 @@ export default function Assistant({ slug, getCode, language, isOwner, ask, onAsk
     </div>
     <div className="pc"><div className="chat">
       {!loggedIn && <div className="msg assistant">Đăng nhập để hỏi trợ lý.</div>}
-      {loggedIn && !msgs.length && <div className="msg assistant">
+      {loggedIn && !messages.length && <div className="msg assistant">
         Mình có thể chạy code của bạn, tìm test làm bài sai, ước lượng độ phức tạp và gợi ý từng bậc. Mình không đưa lời giải trừ khi bạn mở “Lời giải”.</div>}
-      {msgs.map((m, i) => m.role === "user" ? <div key={i} className="msg user">{m.content}</div> :
-        <div key={i} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      {messages.map((m, i) => m.role === "user" ? <div key={i} className="msg user">{m.content}</div> :
+        <div key={m.submission_report || i} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {!!m.tools?.length && <div className="tools">{m.tools.map((t, j) => <div key={j}><span className="ok">✓</span>{TOOL_VI[t.name] || t.name}{t.summary ? ` · ${t.summary}` : ""}</div>)}</div>}
-          <div className="msg assistant">{m.report ? <AssistantSubmissionReport report={m.report} /> : <Md text={m.content} />}{m.hint_source && <HintCredit source={m.hint_source} />}</div></div>)}
+          <div className={m.report ? "msg assistant workspace-feedback" : "msg assistant"}>{m.report ? <AssistantSubmissionReport report={m.report} at={m.submission_report === submission?.id ? submission?.created_at ?? m.at : m.at} /> : <Md text={m.content} />}{m.hint_source && <HintCredit source={m.hint_source} />}</div></div>)}
       {busy && <div className="tools">{live.length ? live.map((t, j) => <div key={j}><span className={t.status === "done" ? "ok" : "run"}>{t.status === "done" ? "✓" : "◌"}</span>{TOOL_VI[t.name] || t.name}{t.summary ? ` · ${t.summary}` : "…"}</div>) : <div><span className="run">◌</span>Đang suy nghĩ…</div>}</div>}
       {loggedIn && !isOwner && mode === "hoc" && loading && <p className="small muted" role="status">{loadingHint}</p>}
       {loggedIn && !isOwner && mode === "hoc" && <div className="hints">{HINTS.map((h, i) => <button key={h} className={level > i ? "done" : ""} disabled={busy} onClick={() => hint(i)}>{h}{i === 3 && level < 4 ? " 🔒" : ""}</button>)}</div>}
-      {loggedIn && !msgs.length && <div className="quick">
+      {loggedIn && !messages.length && <div className="quick">
         {["Vì sao bài mình sai?", "Code mình có bị chậm không?", "Giải thích đề giúp mình", "Gợi ý bài tương tự"].map(q => <button key={q} onClick={() => send(q)} disabled={busy}>{q}</button>)}</div>}
       <div ref={end} />
     </div></div>

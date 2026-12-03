@@ -138,21 +138,59 @@ export function SubmissionDiagnosis({ diagnosis, knowledge, wording }: {
   </section>;
 }
 
-export function AssistantSubmissionReport({ report }: { report: SubmissionReport }) {
-  const estimate = report.learner;
+export function AssistantSubmissionReport({ report, at }: { report: SubmissionReport; at?: number }) {
   const [hidden, setHidden] = useAutoHintVisibility();
-  return <>
-    <p><b>Kết quả test</b> · {VERDICT_VI[report.verdict] || report.verdict}, {report.wording?.tests || `${report.passed}/${report.total} test`}
-      {report.first_failed_test !== null && ` · Test ẩn sai đầu tiên #${report.first_failed_test}`}</p>
-    <p><b>Ước lượng trình độ</b> · {report.wording?.learner || (estimate?.confident ? `${estimate.level} · ${estimate.level_name}`
-      : estimate ? `Chưa đủ dữ liệu (${estimate.n_obs}/${estimate.min_obs})` : "Chưa xác định")}</p>
-    {report.diagnosis && <SubmissionDiagnosis diagnosis={report.diagnosis} knowledge={report.knowledge} wording={report.wording?.diagnosis} />}
-    {report.quality && <CodeQuality quality={report.quality} />}
-    {report.has_hint && <div><b>Gợi ý tự động (mức 1)</b>{" "}
-      <button className="btn ghost small" aria-expanded={!hidden} onClick={() => setHidden(!hidden)}>
-        {hidden ? "Hiện gợi ý tự động" : "Ẩn gợi ý tự động"}
-      </button>
-      {!hidden && (report.hint ? <Md text={report.hint} /> : <p>{report.hint_unavailable}</p>)}</div>}
-    {report.wording?.next && <p className="small muted">{report.wording.next}</p>}
-  </>;
+  const time = at ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(at * 1000) : "";
+  const heading = ["Phản hồi lần nộp", time].filter(Boolean).join(" ");
+  const verdict = VERDICT_VI[report.verdict] || report.verdict;
+  const estimate = report.learner;
+  const quality = report.quality;
+  const criteria = ["B1", "B2", "B3"] as const;
+  const signals = report.diagnosis?.signals;
+  const diagnostic = report.wording?.diagnosis || (signals
+    ? `S2: ${signals.S2} · ${signals.S4?.group ?? "Chưa có dữ liệu phán quyết"}${signals.S4?.pass_band ? ` · Qua ${signals.S4.pass_band} test` : ""}`
+    : `${verdict} · ${report.wording?.tests || `${report.passed}/${report.total} test`}${report.first_failed_test != null ? ` · Test ẩn sai đầu tiên #${report.first_failed_test}` : ""}`);
+
+  return <article aria-label={heading}>
+    <div className="workspace-feedback-title"><strong>{heading}</strong><span className={`v ${report.verdict}`} title={verdict}>{report.verdict}</span></div>
+    <p className="workspace-feedback-summary">{diagnostic}</p>
+    <details className="workspace-feedback-details">
+      <summary>Chi tiết phản hồi</summary>
+      <details>
+        <summary>Trình độ ước lượng</summary>
+        <p>{report.wording?.learner || (estimate?.confident ? `${estimate.level} · ${estimate.level_name}`
+          : estimate ? `Chưa đủ dữ liệu (${estimate.n_obs}/${estimate.min_obs})` : "Chưa xác định")}</p>
+        {report.diagnosis && <>
+          <p>Mức kiến thức thể hiện (ước lượng) · {report.knowledge?.level || "Chưa đủ bài để kết luận"}</p>
+          <p className="small muted">Ước lượng từ một bài nộp, chưa hiệu chỉnh; không dùng để kết luận trình độ.</p>
+        </>}
+      </details>
+      <details>
+        <summary>Chất lượng code (B1/B2/B3)</summary>
+        {quality ? <>
+          <p className="small muted">Chất lượng code (ước lượng, Barem {quality.rubric})</p>
+          <dl className="workspace-feedback-scores">{criteria.map(key => <div key={key}>
+            <dt>{key}</dt><dd>{quality[key].level ?? "Chưa xác định"}</dd>
+          </div>)}</dl>
+          <p className="small muted">Đây là ước lượng tự động, có thể sai; không dùng làm điểm chính thức.</p>
+        </> : <p className="small muted">Chưa xác định</p>}
+      </details>
+      <details>
+        <summary>Bằng chứng theo dòng</summary>
+        {quality && criteria.flatMap(key => quality[key].evidence.slice(0, 3).map(({ line, end, note }, index) =>
+          <p key={`${key}-${index}`}>{key} · Dòng {line}{end && end !== line ? `–${end}` : ""} · {note}</p>))}
+        {!!quality?.B3.template_lines?.length && <p className="small muted">
+          Vùng nghi template, bỏ qua · Dòng {quality.B3.template_lines.join(", ")}
+        </p>}
+        {!criteria.some(key => quality?.[key].evidence.length) && <p className="small muted">Chưa có bằng chứng theo dòng.</p>}
+        {report.has_hint && <div><b>Gợi ý tự động (mức 1)</b>{" "}
+          <button className="btn ghost small" aria-expanded={!hidden} onClick={() => setHidden(!hidden)}>
+            {hidden ? "Hiện gợi ý tự động" : "Ẩn gợi ý tự động"}
+          </button>
+          {!hidden && (report.hint ? <Md text={report.hint} /> : <p>{report.hint_unavailable}</p>)}
+        </div>}
+        {report.wording?.next && <p className="small muted">{report.wording.next}</p>}
+      </details>
+    </details>
+  </article>;
 }

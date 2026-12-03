@@ -138,6 +138,29 @@ export function SubmissionDiagnosis({ diagnosis, knowledge, wording }: {
   </section>;
 }
 
+const feedbackCriteria = {
+  B1: "Cấu trúc và phân rã",
+  B2: "Đặt tên và độ rõ",
+  B3: "Trình bày",
+} as const;
+
+const feedbackLevels = {
+  1: "Có vấn đề ở nhiều chỗ",
+  2: "Chưa đạt ở một vài chỗ",
+  3: "Đạt",
+  4: "Vượt mức cần thiết",
+} as const;
+
+function lineRanges(lines: number[]) {
+  const ranges: { start: number; end: number }[] = [];
+  for (const line of [...new Set(lines)].sort((a, b) => a - b)) {
+    const last = ranges[ranges.length - 1];
+    if (last && line === last.end + 1) last.end = line;
+    else ranges.push({ start: line, end: line });
+  }
+  return ranges.map(({ start, end }) => start === end ? start : `${start}–${end}`).join(", ");
+}
+
 export function AssistantSubmissionReport({ report, at }: { report: SubmissionReport; at?: number }) {
   const [hidden, setHidden] = useAutoHintVisibility();
   const time = at ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(at * 1000) : "";
@@ -146,6 +169,9 @@ export function AssistantSubmissionReport({ report, at }: { report: SubmissionRe
   const estimate = report.learner;
   const quality = report.quality;
   const criteria = ["B1", "B2", "B3"] as const;
+  const issues = ([1, 2] as const).flatMap(level => criteria
+    .filter(key => quality?.[key].level === level)
+    .flatMap(key => (quality?.[key].evidence ?? []).map((evidence, index) => ({ ...evidence, key, index }))));
   const signals = report.diagnosis?.signals;
   const diagnostic = report.wording?.diagnosis || (signals
     ? `S2: ${signals.S2} · ${signals.S4?.group ?? "Chưa có dữ liệu phán quyết"}${signals.S4?.pass_band ? ` · Qua ${signals.S4.pass_band} test` : ""}`
@@ -156,31 +182,38 @@ export function AssistantSubmissionReport({ report, at }: { report: SubmissionRe
     <p className="workspace-feedback-summary">{diagnostic}</p>
     <details className="workspace-feedback-details">
       <summary>Chi tiết phản hồi</summary>
+      <section aria-label="Cần sửa">
+        <strong>Cần sửa</strong>
+        {issues.length > 0 ? issues.map(({ line, end, note, key, index }) =>
+          <p key={`${key}-${index}`}>Dòng {line}{end && end !== line ? `–${end}` : ""} · {note}</p>)
+          : <p>{quality ? "Không phát hiện vấn đề rõ ràng về trình bày và cấu trúc." : "Chưa có đánh giá chất lượng code."}</p>}
+      </section>
       <details>
         <summary>Trình độ ước lượng</summary>
-        <p>{report.wording?.learner || (estimate?.confident ? `${estimate.level} · ${estimate.level_name}`
-          : estimate ? `Chưa đủ dữ liệu (${estimate.n_obs}/${estimate.min_obs})` : "Chưa xác định")}</p>
-        {report.diagnosis && <>
-          <p>Mức kiến thức thể hiện (ước lượng) · {report.knowledge?.level || "Chưa đủ bài để kết luận"}</p>
-          <p className="small muted">Ước lượng từ một bài nộp, chưa hiệu chỉnh; không dùng để kết luận trình độ.</p>
-        </>}
+        <p>Trình độ ước lượng: {estimate?.confident ? `${estimate.level_name} (${estimate.level})`
+          : estimate ? `Chưa đủ dữ liệu (${estimate.n_obs}/${estimate.min_obs})` : "Chưa đủ dữ liệu"}</p>
+        {report.diagnosis && <p className="small muted">Ước lượng từ một bài nộp, chưa hiệu chỉnh; không dùng để kết luận trình độ.</p>}
       </details>
       <details>
-        <summary>Chất lượng code (B1/B2/B3)</summary>
+        <summary>Chất lượng code</summary>
         {quality ? <>
-          <p className="small muted">Chất lượng code (ước lượng, Barem {quality.rubric})</p>
-          <dl className="workspace-feedback-scores">{criteria.map(key => <div key={key}>
-            <dt>{key}</dt><dd>{quality[key].level ?? "Chưa xác định"}</dd>
-          </div>)}</dl>
+          <dl className="workspace-feedback-scores">{criteria.map(key => {
+            const level = quality[key].level;
+            return <div key={key} title={typeof level === "number" ? `${key} · ${level}` : key}>
+              <dt>{feedbackCriteria[key]}</dt>
+              <dd>{typeof level === "number" ? feedbackLevels[level] : "Chưa đủ căn cứ để đánh giá"}</dd>
+            </div>;
+          })}</dl>
           <p className="small muted">Đây là ước lượng tự động, có thể sai; không dùng làm điểm chính thức.</p>
-        </> : <p className="small muted">Chưa xác định</p>}
+          <p className="small muted">Barem {quality.rubric}</p>
+        </> : <p className="small muted">Chưa đủ căn cứ để đánh giá</p>}
       </details>
       <details>
         <summary>Bằng chứng theo dòng</summary>
-        {quality && criteria.flatMap(key => quality[key].evidence.slice(0, 3).map(({ line, end, note }, index) =>
-          <p key={`${key}-${index}`}>{key} · Dòng {line}{end && end !== line ? `–${end}` : ""} · {note}</p>))}
+        {quality && criteria.flatMap(key => quality[key].evidence.map(({ line, end, note }, index) =>
+          <p key={`${key}-${index}`}>{feedbackCriteria[key]} · Dòng {line}{end && end !== line ? `–${end}` : ""} · {note}</p>))}
         {!!quality?.B3.template_lines?.length && <p className="small muted">
-          Vùng nghi template, bỏ qua · Dòng {quality.B3.template_lines.join(", ")}
+          Dòng {lineRanges(quality.B3.template_lines)} là phần mẫu có sẵn nên không được chấm
         </p>}
         {!criteria.some(key => quality?.[key].evidence.length) && <p className="small muted">Chưa có bằng chứng theo dòng.</p>}
         {report.has_hint && <div><b>Gợi ý tự động (mức 1)</b>{" "}

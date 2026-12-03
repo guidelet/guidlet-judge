@@ -1,12 +1,13 @@
-"""Phản hồi L1 sau khi chấm, qua một worker riêng."""
+"""Phản hồi sau khi chấm, qua một worker riêng."""
 import logging
 import os
 import queue
 import threading
 import time
-from types import SimpleNamespace
 
-from . import agent, db, hint
+from sqlalchemy import or_
+
+from . import agent, db, hint, hint_routing, learner, quality
 
 log = logging.getLogger(__name__)
 FAIL = {"WA", "TLE", "MLE", "RE"}
@@ -31,14 +32,16 @@ def finish_judging(s, sub):
     with _admission:
         try:
             status = "none"
-            if sub.verdict in FAIL and enabled():
+            if sub.verdict in FAIL | {"AC", "CE"} and enabled():
                 previous = db.Submission.feedback
-                recent = s.query(db.Submission.id).filter(
-                    db.Submission.user_id == sub.user_id,
-                    db.Submission.id != sub.id,
-                    db.Submission.finished_at >= time.time() - 3600,
-                    previous["status"].as_string().in_(["pending", "ready", "error"]),
-                ).limit(20).count()
+                with s.no_autoflush:
+                    recent = s.query(db.Submission.id).filter(
+                        db.Submission.user_id == sub.user_id,
+                        db.Submission.id != sub.id,
+                        db.Submission.finished_at >= time.time() - 3600,
+                        or_(previous["status"].as_string().in_(["pending", "ready", "error"]),
+                               previous["auto_processed"].as_boolean().is_(True)),
+                    ).limit(20).count()
                 status = "skipped_limit" if recent >= 20 else "skipped_busy" if _jobs.full() else "pending"
             sub.feedback = result(status)
         except Exception:
@@ -62,45 +65,76 @@ def process(sid, stamp):
         user = s.get(db.User, sub.user_id)
         problem = s.get(db.Problem, sub.problem_id)
     created_at = sub.feedback["created_at"]
+    if not enabled():
+        _complete(sid, stamp, result("none", created_at=created_at))
+        return
+
+    estimate = None
     try:
-        if not enabled():
-            value = result("none", created_at=created_at)
-        else:
-            def emit(event, data):
-                pass
-
-            def fallback():
-                bad = next((test["test"] for test in sub.results if test["verdict"] != "AC"), None)
-                summary = f"Kết quả nộp: {sub.verdict}, qua {sub.passed}/{sub.total} test."
-                if bad is not None:
-                    summary += f" Test ẩn sai đầu tiên: #{bad}."
-                message = summary + " Cho mình một gợi ý mức 1 để tự tìm lỗi, chưa đưa cách sửa hay lời giải."
-                try:
-                    return agent.run(user, problem, SimpleNamespace(messages=[]), message, sub.source,
-                                     sub.language, "hoc", 1, emit, submission=sub)
-                except Exception:
-                    log.exception("automatic feedback fallback %s", sid)
-                    return None
-
-            text, meta = hint.answer(user, problem, sub.source, sub.language, 1, "hoc", emit,
-                                     fallback, submission=sub)
-            value = result("ready" if text else "error", created_at=created_at, text=text, meta=meta)
-            if not enabled():
-                value = result("none", created_at=created_at)
+        estimate, _ = learner.level_summary(sub.user_id, submitted_at=sub.created_at)
     except Exception:
-        log.exception("automatic feedback %s", sid)
-        value = result("error", created_at=created_at)
-    _complete(sid, stamp, value)
+        log.exception("automatic learner summary %s", sid)
+    assessment = None
+    try:
+        if sub.source.strip() and quality.enabled():
+            assessment = quality.evaluate(sub.source, sub.language, problem)
+    except Exception:
+        log.exception("automatic quality %s", sid)
+
+    text, meta, saved = None, {"served_by": "agent", "fallback_reason": None}, None
+    if sub.verdict in FAIL:
+        try:
+            text, meta = hint.answer(user, problem, sub.source, sub.language, 1, "hoc", lambda *_: None,
+                                     lambda: None, submission=sub, grounded=True, record=False)
+            saved = hint_routing.basis(text, meta, sub.source, 1, sid)
+            text = agent.guard_grounded(saved["text"], 1) if saved else None
+        except Exception:
+            log.exception("automatic hint %s", sid)
+            meta = {"served_by": "agent", "fallback_reason": "m2_error", "latency_s": None}
+    if not saved:
+        meta = {**meta, "served_by": "agent"}
+    bad = next((test["test"] for test in sub.results if test["verdict"] != "AC"), None)
+    report = {"verdict": sub.verdict, "passed": sub.passed, "total": sub.total,
+              "first_failed_test": bad, "learner": estimate, "has_hint": sub.verdict in FAIL,
+              "hint_unavailable": hint_routing.NO_BASIS if sub.verdict in FAIL and not text else None}
+    try:
+        report["wording"] = agent.submission_wording(report, text is not None, assessment)
+    except Exception:
+        log.exception("automatic summary wording %s", sid)
+
+    if not enabled():
+        _complete(sid, stamp, result("none", created_at=created_at))
+        return
+    status = "ready" if text else "error" if meta.get("fallback_reason") == "m2_error" else "none"
+    value = result(status, created_at=created_at, text=text, meta=meta)
+    value["report"] = report
+    value["auto_processed"] = True
+    if _complete(sid, stamp, value, assessment=assessment, saved=saved, sub=sub):
+        hint.trajectory(user, problem, "hoc", 1, meta, text, submission=sub)
 
 
-def _complete(sid, stamp, value):
-    with db.SessionLocal() as s:
-        # Conditional update prevents a stale result from overwriting a rejudged submission.
-        s.query(db.Submission).filter(
+def _complete(sid, stamp, value, *, assessment=None, saved=None, sub=None):
+    with db.thread_lock, db.SessionLocal() as s:
+        count = s.query(db.Submission).filter(
             db.Submission.id == sid, db.Submission.status == "done", db.Submission.finished_at == stamp,
             db.Submission.feedback["status"].as_string() == "pending",
-        ).update({db.Submission.feedback: value})
+        ).update({db.Submission.feedback: value, db.Submission.quality: assessment})
+        if count and sub is not None and value.get("report"):
+            thread = s.query(db.Thread).filter_by(user_id=sub.user_id, problem_id=sub.problem_id, kind="solve").first()
+            if thread is None:
+                thread = db.Thread(user_id=sub.user_id, problem_id=sub.problem_id, kind="solve", messages=[])
+                s.add(thread)
+            if not any(entry.get("submission_report") == sid for entry in thread.messages):
+                thread.messages = thread.messages + [{"role": "assistant", "content": "Phản hồi sau khi nộp bài",
+                                                      "at": time.time(), "submission_report": sid}]
+            if saved:
+                previous = (thread.last_hint or {}).get("submission_id")
+                previous_sub = s.get(db.Submission, previous) if previous else None
+                if not previous_sub or previous_sub.created_at <= sub.created_at:
+                    thread.last_hint = saved
+            thread.updated_at = time.time()
         s.commit()
+        return bool(count)
 
 
 def _worker():

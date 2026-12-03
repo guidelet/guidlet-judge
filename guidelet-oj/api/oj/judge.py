@@ -54,7 +54,7 @@ def judge_submission(sub_id):
         sub = s.get(db.Submission, sub_id); p = s.get(db.Problem, sub.problem_id)
         tests = s.query(db.Testcase).filter_by(problem_id=p.id).order_by(db.Testcase.ordinal).all()
         tests = [(t.ordinal, t.input_text, t.expected_output) for t in tests]
-        sub.status = "judging"; sub.feedback = None; s.commit()
+        sub.status = "judging"; sub.feedback = None; sub.quality = None; s.commit()
         lang, src, tl, ml, chk = sub.language, sub.source, p.time_limit_ms, p.memory_limit_mb, p.checker
     results, ce = [], None
     try:

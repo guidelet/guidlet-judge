@@ -69,10 +69,18 @@ function HintModels() {
   const [d, setD] = useState<any>(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const [stats, setStats] = useState<any>(null);
   const [feedback, setFeedback] = useState<{ enabled: boolean; env_enabled: boolean } | null>(null);
+  const [features, setFeatures] = useState<Record<string, { enabled: boolean; env_enabled: boolean }>>({});
+  const toggleFeature = async (name: string, enabled: boolean) => {
+    setBusy(true); setErr("");
+    try { setFeatures(await api("/api/admin/assistant-features", { method: "POST", json: { name, enabled } })); }
+    catch (e: any) { setErr(e.message); }
+    finally { setBusy(false); }
+  };
   const loadStats = () => api("/api/admin/hint-stats").then(setStats).catch(e => setErr(e.message));
   useEffect(() => {
     loadStats();
     api("/api/admin/auto-feedback").then(setFeedback).catch(e => setErr(e.message));
+    api("/api/admin/assistant-features").then(setFeatures).catch(e => setErr(e.message));
   }, []);
   const toggleFeedback = async (enabled: boolean) => {
     setBusy(true); setErr("");
@@ -94,9 +102,16 @@ function HintModels() {
     {feedback && <label className="hintopt">
       <input type="checkbox" checked={feedback.enabled} disabled={busy || !feedback.env_enabled}
         onChange={e => toggleFeedback(e.target.checked)} />
-      Gợi ý tự động sau khi nộp bài sai
+      Phản hồi tự động sau khi nộp bài
       {!feedback.env_enabled && <span className="small muted">Đã tắt qua cấu hình máy chủ</span>}
     </label>}
+    {Object.entries({ text_hint_routing: "Hỏi đáp dựa trên gợi ý M3", quality: "Ước lượng chất lượng code theo Barem v1.5" })
+      .map(([name, label]) => features[name] && <label key={name} className="hintopt">
+        <input type="checkbox" checked={features[name].enabled} disabled={busy || !features[name].env_enabled}
+          onChange={e => toggleFeature(name, e.target.checked)} />
+        {label}
+        {!features[name].env_enabled && <span className="small muted">Đã tắt qua cấu hình máy chủ</span>}
+      </label>)}
     <h3>Nguồn gợi ý trong 7 ngày qua</h3>
     <button className="btn ghost small" onClick={loadStats}>Cập nhật số đếm</button>
     {stats && <>
@@ -267,7 +282,7 @@ function SubDetail() {
       <b>{d.user} · {d.problem_slug} · {d.passed}/{d.total}</b><span className="muted small">{when(d.created_at)}</span>
       <button className="btn" onClick={() => api(`/api/admin/submissions/${id}/rejudge`, { method: "POST" }).then(() => { setMsg("Đã xếp chấm lại"); setTimeout(load, 3000); })}>Chấm lại</button>{msg && <span className="small">{msg}</span>}</div>
     {d.error && <p className="err">{d.error}</p>}{d.compile_error && <pre className="out">{d.compile_error}</pre>}
-    {d.feedback?.served_by && <HintCredit source={{ ...d.feedback, label: hintLabels[d.feedback.served_by] || d.feedback.served_by }} />}
+    {d.feedback?.hint && d.feedback?.served_by && <HintCredit source={{ ...d.feedback, label: hintLabels[d.feedback.served_by] || d.feedback.served_by }} />}
     <div className="split2"><div className="tbl"><table className="t"><thead><tr><th>Test</th><th>Kết quả</th><th>Thời gian</th><th>Bộ nhớ</th></tr></thead><tbody>
       {(d.results || []).map((r: any) => <tr key={r.test}><td className="n">{r.test}</td><td><span className={"v " + r.verdict}>{r.verdict}</span></td><td className="n">{r.ms} ms</td><td className="n">{(r.kb / 1024).toFixed(1)} MB</td></tr>)}</tbody></table></div>
       <div className="card" style={{ padding: 0, height: 520, overflow: "hidden" }}><Editor height="100%" language={LANGS[d.language]?.monaco} value={d.source} theme={dark() ? "vs-dark" : "light"} options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13 }} /></div></div></>);

@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from .config import STATIC_DIR, OLLAMA_URL, MODEL
-from . import db, judge, agent, build, home_agent, rag, limits, learner, hint, feedback
+from . import db, judge, agent, build, home_agent, rag, limits, learner, hint, feedback, hint_routing
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 app = FastAPI(title="Guidelet OJ", docs_url=None, redoc_url=None, openapi_url=None)   # công khai: tắt trang tài liệu API
@@ -285,7 +285,7 @@ def submit(slug: str, r: SubmitReq, u=Depends(current_user)):
         if p.status != "ready" or not p.n_tests: raise HTTPException(409, "Đề chưa có bộ test")
         x = db.Submission(user_id=u.id, problem_id=p.id, language=r.language, source=r.source, total=p.n_tests)
         s.add(x); s.commit(); judge.enqueue(x.id)
-        return {**_sub(x, slug=p.slug, title=p.title_vi), "learner": None, "learner_before": None, "feedback": None}
+        return {**_sub(x, slug=p.slug, title=p.title_vi), "learner": None, "learner_before": None, "feedback": None, "quality": None}
 
 
 @app.get("/api/submissions")
@@ -310,7 +310,7 @@ def submission(sid: str, u=Depends(current_user)):
         if not x or x.user_id != u.id: raise HTTPException(404, "Không tìm thấy bài nộp")
         p = s.get(db.Problem, x.problem_id)
         out = {**_sub(x, True, p.title_vi or p.title_en, p.slug),
-               "learner": None, "learner_before": None, "feedback": x.feedback}
+               "learner": None, "learner_before": None, "feedback": x.feedback, "quality": x.quality}
     if x.status == "done":
         try:
             out["learner"], out["learner_before"] = learner.level_summary(x.user_id, submitted_at=x.created_at)
@@ -346,9 +346,27 @@ class ChatReq(BaseModel):
 
 
 def _thread(s, u, p):
-    t = s.query(db.Thread).filter_by(user_id=u.id, problem_id=p.id, kind="solve").first()
-    if not t: t = db.Thread(user_id=u.id, problem_id=p.id, kind="solve", messages=[]); s.add(t); s.commit()
-    return t
+    with db.thread_lock:
+        t = s.query(db.Thread).filter_by(user_id=u.id, problem_id=p.id, kind="solve").first()
+        if not t:
+            t = db.Thread(user_id=u.id, problem_id=p.id, kind="solve", messages=[])
+            s.add(t)
+            s.commit()
+        return t
+
+
+def _thread_messages(s, thread):
+    ids = {entry["submission_report"] for entry in thread.messages if entry.get("submission_report")}
+    reports = {}
+    if ids:
+        for sub in s.query(db.Submission).filter(db.Submission.id.in_(ids), db.Submission.user_id == thread.user_id):
+            report = (sub.feedback or {}).get("report")
+            if report:
+                reports[sub.id] = {**report, "hint": sub.feedback.get("hint"), "quality": sub.quality}
+    return [
+        {**entry, "report": reports[entry["submission_report"]]} if entry.get("submission_report") else entry
+        for entry in thread.messages if not entry.get("submission_report") or entry["submission_report"] in reports
+    ]
 
 
 @app.get("/api/hint-status")
@@ -360,13 +378,16 @@ def hint_status(u=Depends(current_user)):
 def get_thread(slug: str, u=Depends(current_user)):
     with db.SessionLocal() as s:
         p = _get_problem(s, slug, u); t = _thread(s, u, p)
-    return {"messages": t.messages, "hint_level": t.hint_level, "m3_loading": p.owner_id != u.id and hint.loading()}
+        messages = _thread_messages(s, t)
+    return {"messages": messages, "hint_level": t.hint_level, "m3_loading": p.owner_id != u.id and hint.loading()}
 
 
 @app.delete("/api/problems/{slug}/assistant")
 def clear_thread(slug: str, u=Depends(current_user)):
-    with db.SessionLocal() as s:
-        p = _get_problem(s, slug, u); t = _thread(s, u, p); t.messages = []; t.hint_level = 0; s.commit(); return {"ok": True}
+    with db.thread_lock, db.SessionLocal() as s:
+        p = _get_problem(s, slug, u); t = _thread(s, u, p)
+        t.messages = []; t.hint_level = 0; t.last_hint = None; s.commit()
+        return {"ok": True}
 
 
 @app.post("/api/problems/{slug}/assistant")
@@ -386,7 +407,7 @@ def chat(slug: str, r: ChatReq, u=Depends(current_user)):
         events = []
         def em(ev, data): events.append({"event": ev, **data}); emit(ev, data)
         try:
-            source = None
+            source, saved, final_level = None, None, level
 
             def fallback():
                 return agent.run(u, p, t, r.message, r.code, r.language, mode, level, em)
@@ -394,17 +415,27 @@ def chat(slug: str, r: ChatReq, u=Depends(current_user)):
             if r.hint_request and 1 <= r.hint_level <= 3 and level < 4 and mode != "tac_gia":
                 ans, meta = hint.answer(u, p, r.code, r.language, r.hint_level, mode, em, fallback)
                 source = hint.source(meta)
+                saved = hint_routing.basis(ans, meta, r.code, r.hint_level)
                 if ans and source["served_by"].startswith("m2:"):
                     ans = f"**Gợi ý {r.hint_level}** · {ans}"
+            elif (not r.hint_request and r.hint_level < 4 and mode == "hoc"
+                  and (hint_routing.classify(r.message) != "solution" or t.hint_level < 4)
+                  and hint.current() != "gemma4-cloud" and hint_routing.enabled()):
+                ans, meta, saved, final_level = hint_routing.respond(u, p, t, r, em, level)
+                source = hint.source(meta)
             else:
                 ans = fallback()
             if ans is not None:
-                with db.SessionLocal() as s2:
+                with db.thread_lock, db.SessionLocal() as s2:
                     tt = s2.get(db.Thread, t.id)
                     tt.messages = tt.messages + [{"role": "user", "content": r.message, "at": time.time()},
                                                  {"role": "assistant", "content": ans, "hint_source": source, "tools": [e for e in events if e["event"] == "tool" and e.get("status") == "finished"], "at": time.time()}]
-                    tt.hint_level = level; tt.updated_at = time.time(); s2.commit()
-                emit("message", {"content": ans})
+                    if saved:
+                        tt.last_hint = saved
+                    tt.hint_level = max(tt.hint_level, final_level)
+                    tt.updated_at = time.time()
+                    s2.commit()
+                emit("message", {"content": ans, "hint_level": final_level})
         except Exception as e:
             logging.exception("chat"); emit("error", {"message": str(e)[:300]})
         finally:

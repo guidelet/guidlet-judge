@@ -112,7 +112,7 @@ export default function Solve() {
                   <span>{q.title}<div className="small muted">{tagsHidden ? "giống về cấu trúc" : "chung: " + (q.shared_tags || []).map(t => tagVi(tags, t)).join(", ")}</div></span></Link>)
                   : <p className="small muted">Chưa có đề phù hợp.</p>}</div>)}</div>}
           </div></>,
-        chat: <Assistant slug={slug} grip={grip("chat")} getCode={() => codeRef.current} language={lang} isOwner={p.is_owner} ask={ask} onAsked={() => setAsk(null)} loggedIn={!!me} />,
+        chat: <Assistant slug={slug} grip={grip("chat")} getCode={() => codeRef.current} language={lang} isOwner={p.is_owner} ask={ask} onAsked={() => setAsk(null)} loggedIn={!!me} reportKey={sub?.feedback?.report && sub.problem_slug === slug ? sub.id : undefined} />,
         code: <>
           <div className="ph ebar">{grip("code")}
             <select value={lang} onChange={e => setLang(e.target.value)} aria-label="Ngôn ngữ">{Object.entries(LANGS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>

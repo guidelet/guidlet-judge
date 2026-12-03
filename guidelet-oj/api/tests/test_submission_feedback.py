@@ -10,12 +10,12 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 from oj import main
-from oj import admin, agent, db, feedback, hint, judge, learner, policy_log
+from oj import admin, agent, db, feedback, hint, judge, learner, policy_log, quality
 
 MODEL_ID = "m2-hint-sealion-27b"
 
 
-class SubmissionTests(unittest.TestCase):
+class SubmissionFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -30,6 +30,8 @@ class SubmissionTests(unittest.TestCase):
         self.patch(policy_log, "LOG", self.path / "rl1_policy_decisions.jsonl")
         self.patch(feedback, "_jobs", queue.Queue(maxsize=20))
         self.patch(hint, "_status_cache", (float("-inf"), {}))
+        self.patch(quality, "evaluate", Mock(return_value=None))
+        self.patch(agent, "submission_wording", Mock(return_value=None))
         self.addCleanup(patch.stopall)
         self.patch_env = patch.dict("os.environ", {"OJ_AUTO_FEEDBACK": "1"})
         self.patch_env.start()
@@ -75,6 +77,8 @@ class SubmissionTests(unittest.TestCase):
         return [json.loads(line) for p in self.path.glob("????-??-??.jsonl")
                 for line in p.read_text(encoding="utf-8").splitlines()]
 
+
+class SubmissionTests(SubmissionFixture):
     def test_nullable_feedback_migration_preserves_existing_submission(self):
         sid = self.add_submission(status="done", verdict="AC")
         with db.engine.begin() as conn:
@@ -116,12 +120,15 @@ class SubmissionTests(unittest.TestCase):
         self.assertIsNone(result["learner"])
         self.assertIsNone(result["learner_before"])
 
-    def test_ac_and_ce_do_not_generate_feedback(self):
+    def test_ac_and_ce_do_not_generate_hints(self):
         with patch.object(hint, "generate") as generate:
-            self.assertEqual(self.get(self.judged("AC"))["feedback"]["status"], "none")
+            ac = self.judged("AC")
+            self.run_job()
+            self.assertEqual(self.get(ac)["feedback"]["status"], "none")
             sid = self.add_submission()
             with patch.object(judge, "run_operation", return_value={"compileError": "fixture"}):
                 judge.judge_submission(sid)
+            self.run_job()
             self.assertEqual(self.get(sid)["feedback"]["status"], "none")
         generate.assert_not_called()
         self.assertTrue(feedback._jobs.empty())
@@ -145,7 +152,8 @@ class SubmissionTests(unittest.TestCase):
         with db.SessionLocal() as s:
             thread = s.get(db.Thread, self.thread.id)
             self.assertEqual(thread.hint_level, 2)
-            self.assertEqual(thread.messages, self.thread.messages)
+            self.assertEqual(thread.messages[:-1], self.thread.messages)
+            self.assertEqual(thread.messages[-1]["submission_report"], sid)
         row, = self.trajectories()
         self.assertEqual(row["task"]["kind"], "hint_m2_auto")
         self.assertEqual(row["request_origin"], "system_auto_after_submit")

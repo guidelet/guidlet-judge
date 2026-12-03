@@ -1,4 +1,4 @@
-import { SubmissionFeedback } from "../components/SubmissionFeedback";
+import { CodeQuality, SubmissionFeedback } from "../components/SubmissionFeedback";
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import Editor from "@monaco-editor/react";
@@ -54,6 +54,7 @@ export default function SubmissionPage() {
         </tbody></table>
         <p className="small muted">Thời gian gồm khoảng 0,3 s khởi động sandbox mỗi test.</p></div>
           <SubmissionFeedback submission={s} />
+          {s.quality && <div className="card"><CodeQuality quality={s.quality} /></div>}
         </div>
         <div className="card" style={{ padding: 0, overflow: "hidden", height: 520 }}>
           <Editor height="100%" language={LANGS[s.language]?.monaco} value={s.source} theme={dark ? "vs-dark" : "light"} options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13 }} />

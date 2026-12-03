@@ -4,7 +4,7 @@ Quy trình giống lúc đánh giá M2: (1) chạy code trên ví dụ để có
 (2) gemma4 chẩn đoán lỗi (diagnose prompt, không đưa cách sửa), (3) model hint được chọn viết gợi ý mức L1–L4.
 Model M2 chạy trên A6000 (vLLM + LoRA), gpu3 gọi qua đường hầm SSH 127.0.0.1:8111/8112; điều khiển nạp model qua :8113.
 """
-import json, logging, re, secrets, threading, time, urllib.request
+import json, logging, threading, time, urllib.request
 from pathlib import Path
 from .config import OLLAMA_URL, MODEL
 from . import db, judge
@@ -131,10 +131,21 @@ def chat(url, model, messages, temperature=0.2, max_tokens=2048, timeout=240, ex
 
 
 def last_json(text):
-    for m in reversed(list(re.finditer(r"\{[^{}]*(\{[^{}]*\}[^{}]*)*\}", text, re.S))):
-        try: return json.loads(m.group(0))
-        except Exception: continue
-    return None
+    if not isinstance(text, str):
+        return None
+    decoder = json.JSONDecoder()
+    last = None
+    offset = 0
+    while (start := text.find("{", offset)) != -1:
+        try:
+            obj, end = decoder.raw_decode(text, start)
+        except ValueError:
+            offset = start + 1
+            continue
+        if "status" in obj:
+            last = obj
+        offset = end
+    return last
 
 
 def evidence(user_id, p, code, language, *, submission=None):
@@ -204,10 +215,18 @@ def generate(user, p, code, language, level, emit, *, submission=None):
                                                                    issue_id_and_relevant_region_without_a_repair=target,
                                                                    validated_diagnostic_record=json.dumps(diag, ensure_ascii=False), level=lv)}],
                      extra={"chat_template_kwargs": {"enable_thinking": False}})
-        out = last_json(h_txt) or {}
+        out = last_json(h_txt)
     except Exception as e:
         emit("tool", {"name": "hint_generate", "status": "finished", "summary": "Lỗi mô hình gợi ý"})
         meta.update(error=type(e).__name__, fallback_reason="m2_error", latency_s=round(time.monotonic() - t0, 1))
+        return None, meta
+    if out is None:
+        raw = h_txt if isinstance(h_txt, str) else json.dumps(h_txt, ensure_ascii=False)
+        meta.update(fallback_reason="parse_error", raw_length=len(raw),
+                    latency_s=round(time.monotonic() - t0, 1))
+        if user.consent_training:
+            meta["raw_preview"] = raw[:200]
+        emit("tool", {"name": "hint_generate", "status": "finished", "summary": "Không đọc được kết quả mô hình"})
         return None, meta
     meta.update(raw_status=out.get("status"), latency_s=round(time.monotonic() - t0, 1))
     emit("tool", {"name": "hint_generate", "status": "finished", "summary": f"{cfg['label']} · {meta['latency_s']} s"})
@@ -223,13 +242,13 @@ def generate(user, p, code, language, level, emit, *, submission=None):
 
 def source(meta):
     served_by = meta["served_by"]
-    return {"served_by": served_by, "label": CHOICES.get(served_by.removeprefix("m2:"), {}).get("label", "Trợ lý chung"),
+    return {"served_by": served_by, "label": "M3 và trợ lý chung" if served_by == "m2+agent" else
+            CHOICES.get(served_by.removeprefix("m2:"), {}).get("label", "Trợ lý chung"),
             "latency_s": meta["latency_s"], "fallback_reason": meta["fallback_reason"]}
 
 
-def answer(user, problem, code, language, level, mode, emit, fallback, *, submission=None):
+def answer(user, problem, code, language, level, mode, emit, fallback, *, submission=None, grounded=False, record=True):
     """Share source reporting and the fallback path across requested and automatic hints."""
-    from . import agent
     auto = submission is not None
     t0 = time.monotonic()
     text, meta = None, {"served_by": "fallback:agent", "fallback_reason": None, "latency_s": 0}
@@ -238,6 +257,11 @@ def answer(user, problem, code, language, level, mode, emit, fallback, *, submis
             text, meta = generate(user, problem, code, language, level, emit, submission=submission)
         else:
             text, meta = generate(user, problem, code, language, level, emit)
+        if grounded and (text is None or meta["fallback_reason"] == "insufficient_evidence_shown"):
+            if meta["fallback_reason"] == "m2_not_ready":
+                emit("hint_status", {"m3_loading": True})
+            text = None
+            return None, meta
         if text is None:
             if meta["fallback_reason"] == "m2_not_ready":
                 emit("hint_status", {"m3_loading": True})
@@ -248,15 +272,22 @@ def answer(user, problem, code, language, level, mode, emit, fallback, *, submis
         emit("hint_source", source(meta))
         return text, meta
     finally:
-        record = {"schema": "traj/v1", "id": db.nid("trj"), "source": "prod", "created_at": time.time(),
-                  "task": {"kind": "hint_m2_auto" if auto else "hint_m2", "problem": problem.slug, "mode": mode, "hint_level": level},
+        if record:
+            trajectory(user, problem, mode, level, meta, text, submission=submission)
+
+
+def trajectory(user, problem, mode, level, meta, text, *, submission=None, kind=None):
+    from . import agent
+    auto = submission is not None
+    record = {"schema": "traj/v1", "id": db.nid("trj"), "source": "prod", "created_at": time.time(),
+                  "task": {"kind": kind or ("hint_m2_auto" if auto else "hint_m2"), "problem": problem.slug, "mode": mode, "hint_level": level},
                   "request_origin": "system_auto_after_submit" if auto else "student_requested",
                   "user": {"anon_id": user.anon_id, "consent_training": user.consent_training},
                   "meta": meta, "final": {"text": text}}
-        if auto:
-            record.update(exclude_from_ope=True, submission_id=submission.id)
-        try:
-            with open(agent.TRAJ / time.strftime("%Y-%m-%d.jsonl"), "a", encoding="utf-8") as f:
-                f.write(json.dumps(record, ensure_ascii=False) + "\n")
-        except OSError:
-            logging.getLogger(__name__).exception("hint trajectory")
+    if auto:
+        record.update(exclude_from_ope=True, submission_id=submission.id)
+    try:
+        with open(agent.TRAJ / time.strftime("%Y-%m-%d.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        logging.getLogger(__name__).exception("hint trajectory")

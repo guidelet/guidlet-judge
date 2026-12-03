@@ -80,6 +80,21 @@ class SubmissionFixture(unittest.TestCase):
 
 
 class SubmissionTests(SubmissionFixture):
+    def test_late_feedback_is_listed_at_submission_time_before_later_chat(self):
+        sid = self.judged("AC")
+        with db.SessionLocal() as s:
+            submitted_at = s.get(db.Submission, sid).created_at
+            thread = s.get(db.Thread, self.thread.id)
+            thread.messages = [
+                {"role": "user", "content": "Đáp án là gì?", "at": submitted_at + 1},
+                {"role": "assistant", "content": "Lời giải đang khóa.", "at": submitted_at + 2},
+            ]
+            s.commit()
+        self.run_job()
+        messages = main.get_thread("test", self.user)["messages"]
+        self.assertEqual([m["role"] for m in messages], ["assistant", "user", "assistant"])
+        self.assertEqual((messages[0]["submission_report"], messages[0]["at"]), (sid, submitted_at))
+
     def test_clear_timestamp_filters_reports_and_blocks_late_old_feedback(self):
         finished = self.judged("AC")
         self.run_job()

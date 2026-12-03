@@ -93,17 +93,11 @@ table.t td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
 .lbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--paper)}
 .lp{font-size:11.5px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface)}
 .lp.on{border-color:var(--accent);color:var(--accent);font-weight:600}
-.ws4{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,var(--c1)) 6px minmax(0,1fr);background:var(--line)}
-.ws4 .col{display:grid;min-height:0;min-width:0}
-.ws4 .col.c0{grid-template-rows:minmax(0,var(--r0)) 6px minmax(0,1fr)}
-.ws4 .col.c1{grid-template-rows:minmax(0,var(--r1)) 6px minmax(0,1fr)}
-.slot{min-height:0;min-width:0;display:flex;background:var(--surface);position:relative}
-.slot.tgt::after{content:"Thả vào đây";position:absolute;inset:4px;border:2px dashed var(--accent);border-radius:8px;background:color-mix(in srgb,var(--accent-soft) 70%,transparent);display:grid;place-items:center;font-weight:600;color:var(--accent);pointer-events:none;z-index:5}
-.pn{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0}
-.pn.drag{opacity:.35}
-.ph{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding:0 10px 0 4px;min-height:38px;flex:none;background:var(--surface);overflow-x:auto}
-.grip{cursor:grab;color:var(--muted);padding:4px 6px;border-radius:5px;touch-action:none;user-select:none;font-size:15px;line-height:1;border:0;background:none}
-.grip:hover{background:var(--sunk);color:var(--ink)}
+html.lockscroll .top{height:44px}
+.workspace-m{flex:1;min-height:0;min-width:0;display:grid;grid-template-columns:minmax(0,var(--workspace-left)) 6px minmax(0,1fr) 6px minmax(0,var(--workspace-right));background:var(--line)}
+.workspace-center{display:grid;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr) 6px minmax(0,var(--workspace-results))}
+.workspace-m .pn{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;background:var(--surface)}
+.ph{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding:0 10px;min-height:38px;flex:none;background:var(--surface);overflow-x:auto}
 .tabs{display:flex;gap:2px;height:100%}
 .tabs button{border:0;background:none;padding:9px 10px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap;font-size:13px}
 .tabs button.on{color:var(--ink);font-weight:600;border-color:var(--accent)}
@@ -111,11 +105,7 @@ table.t td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
 .pc{flex:1;min-height:0;overflow:auto}
 .split{background:var(--line);touch-action:none}
 .split.v{cursor:col-resize}.split.h{cursor:row-resize}
-.split:hover,.split.act{background:var(--accent)}
-.dragghost{position:fixed;z-index:50;pointer-events:none;padding:6px 12px;border-radius:8px;background:var(--accent);color:var(--surface);font-weight:600;font-size:12px;box-shadow:var(--shadow)}
-.ws4.max .slot:not(.big),.ws4.max .split{display:none}
-.ws4.max,.ws4.max .col{grid-template-columns:1fr!important;grid-template-rows:1fr!important}
-.ws4.max .col:not(:has(.big)){display:none}
+.split:hover,.split:focus-visible{background:var(--accent);outline:2px solid var(--accent);outline-offset:-2px}
 /* đề */
 .sbody{padding:14px 18px 30px;font-size:14.5px}
 .ptitle{font-size:19px;font-weight:700;letter-spacing:-.01em;margin:0}
@@ -216,10 +206,10 @@ code.clip{display:block;max-width:280px;white-space:pre;overflow:hidden;text-ove
   .plist,.rmap,.cre{grid-template-columns:1fr}
   .cre .col-chat,.cre .col-draft{border-right:0;border-bottom:1px solid var(--line)}
   .ws-wrap{height:auto}
-  .ws4{grid-template-columns:1fr}
-  .ws4 .col.c0,.ws4 .col.c1{grid-template-rows:auto}
-  .ws4 .split{display:none}
-  .slot{height:460px;border-bottom:1px solid var(--line)}
+  .workspace-m{grid-template-columns:minmax(0,1fr);gap:1px}
+  .workspace-center{height:620px}
+  .workspace-m>.split{display:none}
+  .workspace-stmt,.workspace-chat{height:460px}
   .top nav a{padding:0 8px}
   .top{gap:10px}
   .top .right .muted{display:none}
@@ -313,8 +303,7 @@ table.t tr.sel td{background:var(--accent-soft)}
 @media (max-width:980px){.admsplit{height:auto}.admsplit>*{max-height:70vh}}
 
 html.lockscroll,html.lockscroll body{height:100%;overflow:hidden}
-html.lockscroll .ws-wrap{height:calc(100dvh - 52px)}
-.ws4 .slot{overflow:hidden}
+html.lockscroll .ws-wrap{height:calc(100dvh - 44px)}
 @media (max-width:980px){html.lockscroll,html.lockscroll body{overflow:auto;height:auto}html.lockscroll .ws-wrap{height:auto}}
 
 .lvl{display:flex;align-items:center;gap:10px;margin:8px 0 8px}

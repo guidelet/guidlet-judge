@@ -9,8 +9,8 @@ const TOOL_VI: Record<string, string> = { hint_evidence: "Chạy code trên ví 
   get_last_submission: "Xem bài nộp gần nhất", measure_time: "Đo thời gian", find_similar_problems: "Tìm đề tương tự" };
 const HINTS = ["Gợi ý 1", "Gợi ý 2", "Gợi ý 3", "Lời giải"];
 
-export default function Assistant({ slug, grip, getCode, language, isOwner, ask, onAsked, loggedIn, reportKey }: {
-  slug: string; grip: React.ReactNode; getCode: () => string; language: string; isOwner: boolean;
+export default function Assistant({ slug, getCode, language, isOwner, ask, onAsked, loggedIn, reportKey }: {
+  slug: string; getCode: () => string; language: string; isOwner: boolean;
   ask: string | null; onAsked: () => void; loggedIn: boolean; reportKey?: string }) {
   const [msgs, setMsgs] = useState<Msg[]>([]); const [live, setLive] = useState<Tool[]>([]);
   const [text, setText] = useState(""); const [busy, setBusy] = useState(false);
@@ -74,7 +74,7 @@ export default function Assistant({ slug, grip, getCode, language, isOwner, ask,
   const clear = async () => { await api(`/api/problems/${slug}/assistant`, { method: "DELETE" }); setMsgs([]); setLevel(0); };
 
   return (<>
-    <div className="ph">{grip}<b style={{ color: "var(--accent)", whiteSpace: "nowrap" }}>✦ Trợ lý</b>
+    <div className="ph"><b style={{ color: "var(--accent)", whiteSpace: "nowrap" }}>✦ Trợ lý</b>
       {!isOwner && <div className="mode" role="group" aria-label="Chế độ">
         <button className={mode === "hoc" ? "on" : ""} onClick={() => setMode("hoc")} title="Gợi ý theo bậc, không đưa lời giải">Học</button>
         <button className={mode === "luyen" ? "on" : ""} onClick={() => setMode("luyen")} title="Chỉ chỉ ra lỗi, không gợi ý thuật toán">Luyện</button></div>}

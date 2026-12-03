@@ -81,9 +81,9 @@ export default function Solve() {
 
   return (
     <div className="ws-wrap">
-      <Layout4 loggedIn={!!me} panels={grip => ({
+      <Layout4 panels={{
         stmt: <>
-          <div className="ph">{grip("stmt")}<div className="tabs">
+          <div className="ph"><div className="tabs">
             <button className={tab === "stmt" ? "on" : ""} onClick={() => setTab("stmt")}>Đề bài</button>
             <button className={tab === "subs" ? "on" : ""} onClick={() => setTab("subs")}>Bài nộp<em>{subs.length}</em></button>
             <button className={tab === "similar" ? "on" : ""} onClick={() => setTab("similar")}>Tương tự</button></div></div>
@@ -116,9 +116,9 @@ export default function Solve() {
                   <span>{q.title}<div className="small muted">{tagsHidden ? "giống về cấu trúc" : "chung: " + (q.shared_tags || []).map(t => tagVi(tags, t)).join(", ")}</div></span></Link>)
                   : <p className="small muted">Chưa có đề phù hợp.</p>}</div>)}</div>}
           </div></>,
-        chat: <Assistant slug={slug} grip={grip("chat")} getCode={() => codeRef.current} language={lang} isOwner={p.is_owner} ask={ask} onAsked={() => setAsk(null)} loggedIn={!!me} reportKey={sub?.feedback?.report && sub.problem_slug === slug ? sub.id : undefined} />,
+        chat: <Assistant slug={slug} getCode={() => codeRef.current} language={lang} isOwner={p.is_owner} ask={ask} onAsked={() => setAsk(null)} loggedIn={!!me} reportKey={sub?.feedback?.report && sub.problem_slug === slug ? sub.id : undefined} />,
         code: <>
-          <div className="ph ebar">{grip("code")}
+          <div className="ph ebar">
             <select value={lang} onChange={e => setLang(e.target.value)} aria-label="Ngôn ngữ">{Object.entries(LANGS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
             <span className="muted small">Tự lưu nháp</span>
             <button className="btn ghost small" style={{ marginLeft: "auto" }} onClick={() => setCode(LANGS[lang].tpl)}>Mẫu</button></div>
@@ -127,7 +127,7 @@ export default function Solve() {
               options={{ fontSize: 13.5, minimap: { enabled: false }, scrollBeyondLastLine: false, automaticLayout: true, tabSize: 4, fontFamily: "JetBrains Mono, monospace" }} />
           </div></>,
         tests: <>
-          <div className="ph">{grip("tests")}<div className="tabs">
+          <div className="ph"><div className="tabs">
             <button className={ttab === "samples" ? "on" : ""} onClick={() => setTtab("samples")}>Test mẫu</button>
             <button className={ttab === "custom" ? "on" : ""} onClick={() => setTtab("custom")}>Test tự tạo</button>
             <button className={ttab === "result" ? "on" : ""} onClick={() => setTtab("result")}>Kết quả</button></div>
@@ -158,7 +158,7 @@ export default function Solve() {
               {sub.verdict === "AC" && <div className="aicta"><span>✓</span><span>Chính xác! Thử một bài cùng ý tưởng nhưng khó hơn.</span><button onClick={() => setTab("similar")}>Xem bài tương tự</button></div>}
               {sub.id && <Link className="small" to={`/bai-nop/${sub.id}`}>Xem chi tiết bài nộp</Link>}</>)}
           </div></div></>,
-      })} />
+      }} />
     </div>
   );
 }

@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from .config import STATIC_DIR, OLLAMA_URL, MODEL
-from . import db, judge, agent, build, home_agent, rag, limits, learner, hint, feedback, hint_routing
+from . import db, judge, agent, build, home_agent, rag, limits, learner, hint, feedback, hint_routing, approach, scales
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 app = FastAPI(title="Guidelet OJ", docs_url=None, redoc_url=None, openapi_url=None)   # công khai: tắt trang tài liệu API
@@ -285,7 +285,7 @@ def submit(slug: str, r: SubmitReq, u=Depends(current_user)):
         if p.status != "ready" or not p.n_tests: raise HTTPException(409, "Đề chưa có bộ test")
         x = db.Submission(user_id=u.id, problem_id=p.id, language=r.language, source=r.source, total=p.n_tests)
         s.add(x); s.commit(); judge.enqueue(x.id)
-        return {**_sub(x, slug=p.slug, title=p.title_vi), "learner": None, "learner_before": None, "feedback": None, "quality": None}
+        return {**_sub(x, slug=p.slug, title=p.title_vi), "learner": None, "learner_before": None, "feedback": None, "quality": None, "diagnosis": None}
 
 
 @app.get("/api/submissions")
@@ -310,7 +310,8 @@ def submission(sid: str, u=Depends(current_user)):
         if not x or x.user_id != u.id: raise HTTPException(404, "Không tìm thấy bài nộp")
         p = s.get(db.Problem, x.problem_id)
         out = {**_sub(x, True, p.title_vi or p.title_en, p.slug),
-               "learner": None, "learner_before": None, "feedback": x.feedback, "quality": x.quality}
+               "learner": None, "learner_before": None, "feedback": x.feedback, "quality": x.quality, "diagnosis": scales.public_diagnosis(x.diagnosis),
+               "knowledge": (x.feedback or {}).get("report", {}).get("knowledge")}
     if x.status == "done":
         try:
             out["learner"], out["learner_before"] = learner.level_summary(x.user_id, submitted_at=x.created_at)
@@ -412,14 +413,27 @@ def chat(slug: str, r: ChatReq, u=Depends(current_user)):
             def fallback():
                 return agent.run(u, p, t, r.message, r.code, r.language, mode, level, em)
 
-            if r.hint_request and 1 <= r.hint_level <= 3 and level < 4 and mode != "tac_gia":
+            route = hint_routing.classify(r.message)
+            text_routing = mode == "hoc" and not r.hint_request and hint_routing.enabled()
+            approach_on = mode == "hoc" and r.hint_level < 4 and approach.enabled()
+            if approach_on and text_routing and route == "solution" and t.hint_level < 4:
+                ans = hint_routing.LOCKED
+            elif approach_on and (
+                (r.hint_request and 1 <= r.hint_level <= 3 and approach.starter_code(r.code, r.language))
+                or (text_routing and route != "solution" and
+                    (approach.START.search(r.message) or
+                     (route == "hint" and approach.starter_code(r.code, r.language))))
+            ):
+                ans, meta, final_level = approach.respond(u, p, t, r, level, em)
+                source = hint.source(meta)
+            elif r.hint_request and 1 <= r.hint_level <= 3 and level < 4 and mode != "tac_gia":
                 ans, meta = hint.answer(u, p, r.code, r.language, r.hint_level, mode, em, fallback)
                 source = hint.source(meta)
                 saved = hint_routing.basis(ans, meta, r.code, r.hint_level)
                 if ans and source["served_by"].startswith("m2:"):
                     ans = f"**Gợi ý {r.hint_level}** · {ans}"
             elif (not r.hint_request and r.hint_level < 4 and mode == "hoc"
-                  and (hint_routing.classify(r.message) != "solution" or t.hint_level < 4)
+                  and (route != "solution" or t.hint_level < 4)
                   and hint.current() != "gemma4-cloud" and hint_routing.enabled()):
                 ans, meta, saved, final_level = hint_routing.respond(u, p, t, r, em, level)
                 source = hint.source(meta)

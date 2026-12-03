@@ -242,7 +242,8 @@ def generate(user, p, code, language, level, emit, *, submission=None):
 
 def source(meta):
     served_by = meta["served_by"]
-    return {"served_by": served_by, "label": "M3 và trợ lý chung" if served_by == "m2+agent" else
+    return {**({"approach_stage": meta["approach_stage"]} if "approach_stage" in meta else {}),
+            "served_by": served_by, "label": "M3 và trợ lý chung" if served_by == "m2+agent" else
             CHOICES.get(served_by.removeprefix("m2:"), {}).get("label", "Trợ lý chung"),
             "latency_s": meta["latency_s"], "fallback_reason": meta["fallback_reason"]}
 
@@ -276,7 +277,7 @@ def answer(user, problem, code, language, level, mode, emit, fallback, *, submis
             trajectory(user, problem, mode, level, meta, text, submission=submission)
 
 
-def trajectory(user, problem, mode, level, meta, text, *, submission=None, kind=None):
+def trajectory(user, problem, mode, level, meta, text, *, submission=None, kind=None, exclude_from_ope=False):
     from . import agent
     auto = submission is not None
     record = {"schema": "traj/v1", "id": db.nid("trj"), "source": "prod", "created_at": time.time(),
@@ -284,8 +285,10 @@ def trajectory(user, problem, mode, level, meta, text, *, submission=None, kind=
                   "request_origin": "system_auto_after_submit" if auto else "student_requested",
                   "user": {"anon_id": user.anon_id, "consent_training": user.consent_training},
                   "meta": meta, "final": {"text": text}}
+    if auto or exclude_from_ope:
+        record["exclude_from_ope"] = True
     if auto:
-        record.update(exclude_from_ope=True, submission_id=submission.id)
+        record["submission_id"] = submission.id
     try:
         with open(agent.TRAJ / time.strftime("%Y-%m-%d.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")

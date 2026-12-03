@@ -7,7 +7,7 @@ import time
 
 from sqlalchemy import or_
 
-from . import agent, db, hint, hint_routing, learner, quality
+from . import agent, db, hint, hint_routing, learner, quality, scales
 
 log = logging.getLogger(__name__)
 FAIL = {"WA", "TLE", "MLE", "RE"}
@@ -81,6 +81,16 @@ def process(sid, stamp):
     except Exception:
         log.exception("automatic quality %s", sid)
 
+    diagnosis, knowledge = None, None
+    try:
+        if sub.source.strip():
+            diagnosis = scales.diagnose(sub, assessment)
+            knowledge = scales.knowledge(sub.user_id, through=sub.created_at, current=(sub.id, diagnosis))
+    except Exception:
+        log.exception("submission diagnosis %s", sid)
+        diagnosis = scales.unknown_diagnosis(sub)
+        knowledge = {"level": None, "n_defined": 0}
+
     text, meta, saved = None, {"served_by": "agent", "fallback_reason": None}, None
     if sub.verdict in FAIL:
         try:
@@ -96,6 +106,7 @@ def process(sid, stamp):
     bad = next((test["test"] for test in sub.results if test["verdict"] != "AC"), None)
     report = {"verdict": sub.verdict, "passed": sub.passed, "total": sub.total,
               "first_failed_test": bad, "learner": estimate, "has_hint": sub.verdict in FAIL,
+              "diagnosis": scales.public_diagnosis(diagnosis), "knowledge": knowledge,
               "hint_unavailable": hint_routing.NO_BASIS if sub.verdict in FAIL and not text else None}
     try:
         report["wording"] = agent.submission_wording(report, text is not None, assessment)
@@ -109,18 +120,19 @@ def process(sid, stamp):
     value = result(status, created_at=created_at, text=text, meta=meta)
     value["report"] = report
     value["auto_processed"] = True
-    if _complete(sid, stamp, value, assessment=assessment, saved=saved, sub=sub):
+    if _complete(sid, stamp, value, assessment=assessment, diagnosis=diagnosis, saved=saved, sub=sub):
         kind = "hint_m2_auto" if report["has_hint"] else "submission_report"
         hint.trajectory(user, problem, "hoc", 1 if report["has_hint"] else 0, meta, text,
                         submission=sub, kind=kind)
 
 
-def _complete(sid, stamp, value, *, assessment=None, saved=None, sub=None):
+def _complete(sid, stamp, value, *, assessment=None, diagnosis=None, saved=None, sub=None):
     with db.thread_lock, db.SessionLocal() as s:
         count = s.query(db.Submission).filter(
             db.Submission.id == sid, db.Submission.status == "done", db.Submission.finished_at == stamp,
             db.Submission.feedback["status"].as_string() == "pending",
-        ).update({db.Submission.feedback: value, db.Submission.quality: assessment})
+        ).update({db.Submission.feedback: value, db.Submission.quality: assessment,
+                  db.Submission.diagnosis: diagnosis})
         if count and sub is not None and value.get("report"):
             thread = s.query(db.Thread).filter_by(user_id=sub.user_id, problem_id=sub.problem_id, kind="solve").first()
             if thread is None:

@@ -61,6 +61,7 @@ class Problem(Base):
     status: Mapped[str] = mapped_column(String(12), default="ready")          # draft | building | ready
     status_note: Mapped[str] = mapped_column(Text, default="")
     ref_language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    approach_profile: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ref_source: Mapped[str | None] = mapped_column(Text, nullable=True)       # không bao giờ trả cho client
     n_tests: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[float] = mapped_column(Float, default=now)
@@ -93,6 +94,7 @@ class Submission(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[float] = mapped_column(Float, default=now, index=True)
     finished_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    diagnosis: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     quality: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     feedback: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
@@ -150,7 +152,8 @@ class AuditLog(Base):
 
 # cột thêm sau lần tạo bảng đầu tiên (SQLite không tự thêm cột)
 _ADDED = {"users": [("active", "BOOLEAN NOT NULL DEFAULT 1"), ("must_change_password", "BOOLEAN NOT NULL DEFAULT 0")],
-          "submissions": [("feedback", "JSON"), ("quality", "JSON")],
+          "problems": [("approach_profile", "JSON")],
+          "submissions": [("feedback", "JSON"), ("quality", "JSON"), ("diagnosis", "JSON")],
           "threads": [("title", "VARCHAR(120) NOT NULL DEFAULT ''"), ("draft", "JSON"), ("last_hint", "JSON")]}
 
 

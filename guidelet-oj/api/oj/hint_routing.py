@@ -10,14 +10,19 @@ from . import db
 NO_BASIS = "Mình chưa đủ căn cứ để đưa gợi ý cho đoạn mã này."
 LOCKED = "Lời giải đang khóa. Hãy dùng nút “Lời giải” nếu bạn muốn mở."
 
-_SOLUTION = re.compile(r"\b(lời giải|đáp án|solution|code hoàn chỉnh|code đầy đủ)\b")
+_SOLUTION = re.compile(r"\b(lời giải|đáp án|solution|code hoàn chỉnh|code đầy đủ|code mẫu)\b")
 _META = re.compile(r"trả lời (ngắn|dài|cụt)|bạn là (ai|gì)|mô hình nào|\bai tạo ra bạn\b|"
                    r"\b(cảm ơn|xin chào|chào bạn|hello|hi|thank you)\b|"
                    r"\b(tại sao|sao|vì sao) bạn (lặp|nói|không trả lời|cứ trả lời)\b")
-_HINT = re.compile(r"\b(bí|bế tắc|mắc kẹt|không biết bắt đầu|"
-                   r"cho (mình|em|tớ|tôi) một manh mối|give me a hint|"
-                   r"(gợi ý|hint)( (đi|tiếp|thêm|nữa|nhé|với|ạ|[123]))*)\b")
-_ABOUT_HINT = re.compile(r"(vì sao|tại sao|ý bạn|(?:nghĩa là gì|có nghĩa gì)|giải thích|dòng \d+|gợi ý (trước|này|đó|vừa rồi|của bạn))")
+_HINT = re.compile(
+    r"\b(bí|bế tắc|mắc kẹt|không biết bắt đầu|cho (mình|em|tớ|tôi) một manh mối|"
+    r"give me a hint|hint please|(?:cho|xin|nhờ|cần|muốn)\b[^?!.,]{0,25}\bgợi ý)\b"
+    r"|^(gợi ý|hint)( (đi|tiếp|thêm|nữa|nhé|với|ạ|[123]))*(?=$|[!?.,])"
+)
+_ABOUT_HINT = re.compile(
+    r"\b(ý bạn là sao|ý bạn là gì|gợi ý (trước|này|đó|vừa rồi|của bạn)|"
+    r"dòng \d+ (trong|của) (gợi ý|hint))\b"
+)
 
 
 def env_enabled():
@@ -34,11 +39,11 @@ def classify(message):
         return "meta"
     if _SOLUTION.search(text) and not re.search(r"\b(không|đừng|chưa) (cần |cho |đưa |lộ )?(lời giải|đáp án|solution)", text):
         return "solution"
-    if _HINT.search(text) and not _ABOUT_HINT.search(text):
+    if _ABOUT_HINT.search(text):
+        return "about_hint"
+    if _HINT.search(text):
         return "hint"
-    if re.search(r"\b(sai|lỗi|wa|tle|mle|re|giải thích|ý bạn|nghĩa là gì|dòng|gợi ý)\b", text):
-        return "followup"
-    return "meta"
+    return "general"
 
 
 def digest(code):
@@ -63,7 +68,7 @@ def respond(user, problem, thread, request, emit, level):
     saved = None
     if route == "solution" and thread.hint_level < 4:
         answer = LOCKED
-    elif route in {"hint", "followup"}:
+    elif route in {"hint", "about_hint"}:
         if route == "hint" or current is None:
             requested_level = min(3, max(thread.hint_level, current["level"] if current else 0) + 1) if route == "hint" else 1
             original, meta = hint.answer(user, problem, request.code, request.language, requested_level,
@@ -73,9 +78,18 @@ def respond(user, problem, thread, request, emit, level):
             if saved and route == "hint":
                 level = max(level, requested_level)
         meta = {**meta, "served_by": "m2+agent" if current else "agent"}
-        answer = agent.discuss(thread, request.message, current, current["level"] if current else 1, needs_basis=True)
+        if current:
+            answer = agent.run(user, problem, thread, request.message, request.code, request.language,
+                               "hoc", current["level"], emit, grounding=current)
+        elif route == "hint":
+            answer = NO_BASIS + agent._brief_acknowledgement(request.message)
+        else:
+            answer = agent.run(user, problem, thread, request.message, request.code, request.language,
+                               "hoc", level, emit, missing_grounding=True)
+            if answer is not None:
+                answer = NO_BASIS + "\n\n" + answer
     else:
-        answer = agent.discuss(thread, request.message, None, min(level, 3))
+        answer = agent.run(user, problem, thread, request.message, request.code, request.language, "hoc", level, emit)
     meta["latency_s"] = round(time.monotonic() - begin, 1)
     hint.trajectory(user, problem, "hoc", min(level, 3), meta, answer, kind="hint_text_chat")
     emit("hint_source", hint.source(meta))

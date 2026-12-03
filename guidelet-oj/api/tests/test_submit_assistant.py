@@ -111,6 +111,7 @@ class SubmitAssistantTests(SubmissionFixture):
         self.assertEqual(report["learner"]["min_obs"], 5)
         self.assertFalse(report["learner"]["confident"])
         self.assertEqual(report["learner"]["level"], "—")
+        self.assertEqual(report["knowledge"], {"level": None, "n_defined": 0})
 
     def test_05_missing_basis_never_fabricates_hint(self):
         quality.evaluate.return_value = quality_fixture()
@@ -134,26 +135,27 @@ class SubmitAssistantTests(SubmissionFixture):
             s.get(db.Thread, self.thread.id).last_hint = hint_routing.basis(*self.model(), "print(1)", 1)
             s.commit()
         with patch.object(hint, "generate", return_value=self.model()) as generate, \
-                patch.object(agent, "discuss", return_value="Xem lại số đếm bước đầu.") as discuss:
-            stream = self.chat("Vì sao bài mình sai?")
+                patch.object(agent, "run", return_value="Xem lại số đếm bước đầu.") as general:
+            stream = self.chat("Ý bạn là sao?")
             generate.assert_not_called()
-            self.assertEqual(discuss.call_args.args[2]["code_sha256"], hint_routing.digest("print(1)"))
+            self.assertEqual(general.call_args.kwargs["grounding"]["code_sha256"], hint_routing.digest("print(1)"))
             self.assertIn('"served_by": "m2+agent"', stream)
-            self.chat("Dòng 11 nghĩa là gì?", code="print(2)")
+            self.chat("Dòng 11 trong gợi ý nghĩa là gì?", code="print(2)")
             self.assertEqual(generate.call_args.args[4], 1)
         self.assertEqual(self.thread_state()[1]["code_sha256"], hint_routing.digest("print(2)"))
 
     def test_07_meta_uses_general_agent_only(self):
         self.selected()
-        with patch.object(hint, "generate") as generate, patch.object(agent, "discuss", return_value="Mình sẽ giải thích kỹ hơn.") as general:
+        with patch.object(hint, "generate") as generate, patch.object(agent, "run", return_value="Mình sẽ giải thích kỹ hơn.") as general:
             stream = self.chat("Sao bạn trả lời ngắn vậy?")
         general.assert_called_once()
+        self.assertNotIn("grounding", general.call_args.kwargs)
         generate.assert_not_called()
         self.assertIn('"served_by": "agent"', stream)
 
     def test_08_explicit_text_hint_moves_at_most_to_three(self):
         self.selected()
-        with patch.object(hint, "generate", return_value=self.model()) as generate, patch.object(agent, "discuss", return_value="Giải thích gợi ý."):
+        with patch.object(hint, "generate", return_value=self.model()) as generate, patch.object(agent, "run", return_value="Giải thích gợi ý."):
             self.chat("gợi ý tiếp")
             self.chat("gợi ý tiếp")
         self.assertEqual([call.args[4] for call in generate.call_args_list], [3, 3])
@@ -161,7 +163,7 @@ class SubmitAssistantTests(SubmissionFixture):
 
     def test_09_typed_solution_stays_locked(self):
         self.selected()
-        with patch.object(hint, "generate") as generate, patch.object(agent, "discuss") as general:
+        with patch.object(hint, "generate") as generate, patch.object(agent, "run") as general:
             stream = self.chat("cho mình xem lời giải")
         generate.assert_not_called()
         general.assert_not_called()
@@ -174,32 +176,70 @@ class SubmitAssistantTests(SubmissionFixture):
         with patch.object(agent, "_chat", return_value=model) as completion, db.SessionLocal() as s:
             thread = s.get(db.Thread, self.thread.id)
             for level in (1, 2):
-                output = agent.discuss(thread, "Giải thích", {"text": "Biến đếm", "level": level}, level)
+                output = agent.run(self.user, self.problem, thread, "Giải thích", "print(1)", "python3",
+                                   "hoc", level, Mock(), grounding={"text": "Biến đếm", "level": level})
                 self.assertIn(agent.SHORT_CODE_NOTICE, output)
                 self.assertNotIn("print(1)", output)
-                self.assertFalse(completion.call_args.kwargs["tools"])
+                self.assertNotIn("tools", completion.call_args.kwargs)
+                system = completion.call_args.args[0][0]["content"]
+                self.assertIn("Biến đếm", system)
+                self.assertIn(self.problem.title_vi, system)
         self.assertIn("```", agent.guard_grounded("```py\na\nb\nc\n```", 1))
-        with patch.object(hint, "chat", return_value='{"status":"ok","next":"specific"}') as general:
-            result = agent.discuss(thread, "Tại sao sai?", None, 1, needs_basis=True)
-        general.assert_called_once()
-        self.assertTrue(result.startswith(hint_routing.NO_BASIS))
-
+        self.selected()
+        with patch.object(hint, "generate", return_value=self.model("parse_error")), \
+                patch.object(hint, "chat", return_value='{"status":"ok","next":"specific"}') as reply:
+            stream = self.chat("Gợi ý")
+        reply.assert_called_once()
+        self.assertIn(hint_routing.NO_BASIS, stream)
 
     def test_11_routes_fifteen_hint_and_fifteen_other_sentences(self):
         hints = ["gợi ý", "gợi ý đi", "cho em gợi ý với", "mình bí rồi", "hint please",
                  "bế tắc quá", "gợi ý tiếp", "nhờ gợi ý", "gợi ý thêm", "cho mình một manh mối",
                  "mình mắc kẹt", "không biết bắt đầu từ đâu", "give me a hint", "hint 2", "gợi ý nhé, đừng lộ lời giải"]
         other = {
-            "Vì sao bài mình sai?": "followup", "Dòng 11 nghĩa là gì?": "followup", "Ý bạn là sao?": "followup",
-            "Giải thích gợi ý đó đi": "followup", "Tại sao lại WA?": "followup", "Mình bị lỗi biên dịch": "followup",
-            "phần gợi ý trước nói gì": "followup", "Sao bạn trả lời ngắn vậy?": "meta", "bạn là ai": "meta",
-            "Cảm ơn nhé": "meta", "mô hình nào đang chạy?": "meta", "hello": "meta", "cho mình xem lời giải": "solution",
-            "cho xem code hoàn chỉnh": "solution", "show me the solution": "solution",
+            "Đề bài yêu cầu gì vậy?": "general",
+            "Độ phức tạp của bài này là gì?": "general",
+            "Mình nên dùng cấu trúc dữ liệu nào?": "general",
+            "Chạy thử code mình với input 5 3": "general",
+            "Test nào làm code mình sai?": "general",
+            "Vì sao TLE?": "general",
+            "Giải thích thuật toán DFS giúp mình": "general",
+            "Vì sao bài mình sai?": "general",
+            "Dòng 11 nghĩa là gì?": "general",
+            "Sao bạn trả lời ngắn vậy?": "meta",
+            "Bạn là ai?": "meta",
+            "Xin chào": "meta",
+            "Ý bạn là sao?": "about_hint",
+            "Giải thích gợi ý vừa rồi": "about_hint",
+            "Dòng 11 trong gợi ý nghĩa là gì?": "about_hint",
         }
         self.assertEqual((len(hints), len(other)), (15, 15))
-        for sentence, expected in [(value, "hint") for value in hints] + list(other.items()):
+        self.selected()
+        with db.SessionLocal() as s:
+            s.get(db.Thread, self.thread.id).last_hint = hint_routing.basis(*self.model(), "print(1)", 1)
+            s.commit()
+        for sentence in hints:
+            with self.subTest(sentence=sentence):
+                self.assertEqual(hint_routing.classify(sentence), "hint")
+        for sentence, expected in other.items():
             with self.subTest(sentence=sentence):
                 self.assertEqual(hint_routing.classify(sentence), expected)
+                with patch.object(hint, "generate") as generate, patch.object(agent, "run", return_value="Trả lời") as general:
+                    self.chat(sentence)
+                generate.assert_not_called()
+                general.assert_called_once()
+                self.assertEqual("grounding" in general.call_args.kwargs, expected == "about_hint")
+
+    def test_disabled_text_routing_uses_original_agent_for_every_route(self):
+        self.selected()
+        with patch.dict("os.environ", {"OJ_TEXT_HINT_ROUTING": "0"}), \
+                patch.object(hint, "generate") as generate, patch.object(agent, "run", return_value="Trả lời") as general:
+            for sentence in ("Gợi ý tiếp", "Cho mình xem lời giải", "Giải thích gợi ý vừa rồi",
+                             "Chạy thử code với input 5 3", "Bạn là ai?"):
+                self.chat(sentence)
+        self.assertEqual(general.call_count, 5)
+        self.assertTrue(all("grounding" not in call.kwargs for call in general.call_args_list))
+        generate.assert_not_called()
 
     def test_12_b3_examples_python_cpp_c_and_java(self):
         fixtures = {

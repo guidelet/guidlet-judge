@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from .config import DATA, TESTGEN_URL, OLLAMA_URL, MODEL
-from . import db, judge, build, rag, feedback, hint_routing, quality
+from . import db, judge, build, rag, feedback, hint_routing, quality, approach
 from .main import current_user, _hash, _sub
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -255,7 +255,7 @@ def rejudge_problem(slug: str, u=Depends(admin)):
     with db.SessionLocal() as s:
         p = _get(s, slug); ids = [x.id for x in s.query(db.Submission).filter_by(problem_id=p.id)]
         for x in s.query(db.Submission).filter_by(problem_id=p.id):
-            x.status = "queued"; x.feedback = None; x.quality = None; x.verdict = None; x.results = []; x.passed = 0; x.error = None; x.compile_error = None
+            x.status = "queued"; x.feedback = None; x.quality = None; x.diagnosis = None; x.verdict = None; x.results = []; x.passed = 0; x.error = None; x.compile_error = None
         s.commit()
     for i in ids: judge.enqueue(i)
     audit(u, "problem.rejudge", slug, count=len(ids)); return {"queued": len(ids)}
@@ -301,7 +301,7 @@ def rejudge(sid: str, u=Depends(admin)):
     with db.SessionLocal() as s:
         x = s.get(db.Submission, sid)
         if not x: raise HTTPException(404, "Không có bài nộp này")
-        x.status = "queued"; x.feedback = None; x.quality = None; x.verdict = None; x.results = []; x.passed = 0; x.error = None; x.compile_error = None; s.commit()
+        x.status = "queued"; x.feedback = None; x.quality = None; x.diagnosis = None; x.verdict = None; x.results = []; x.passed = 0; x.error = None; x.compile_error = None; s.commit()
     judge.enqueue(sid); audit(u, "submission.rejudge", sid); return {"ok": True}
 
 
@@ -370,7 +370,7 @@ def hint_stats(now=None):
                 for line in f.read(max(0, size - f.tell())).splitlines():
                     try:
                         row = json.loads(line)
-                        if row["schema"] != "traj/v1" or row["task"]["kind"] not in ("hint_m2", "hint_m2_auto", "hint_text_chat"):
+                        if row["schema"] != "traj/v1" or row["task"]["kind"] not in ("hint_m2", "hint_m2_auto", "hint_text_chat", "approach_hint"):
                             continue
                         if not since <= row["created_at"] <= now:
                             continue
@@ -407,7 +407,7 @@ def set_auto_feedback(r: FeedbackToggle, u=Depends(admin)):
     return get_auto_feedback(u)
 
 
-FEATURES = {"text_hint_routing": hint_routing, "quality": quality}
+FEATURES = {"text_hint_routing": hint_routing, "quality": quality, "approach_hint": approach}
 
 
 @router.get("/assistant-features")

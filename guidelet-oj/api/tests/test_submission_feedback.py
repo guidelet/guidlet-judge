@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 from oj import main
-from oj import admin, agent, db, feedback, hint, judge, learner, policy_log, quality
+from oj import admin, agent, db, feedback, hint, judge, learner, policy_log, quality, scales
 
 MODEL_ID = "m2-hint-sealion-27b"
 
@@ -30,10 +30,11 @@ class SubmissionFixture(unittest.TestCase):
         self.patch(policy_log, "LOG", self.path / "rl1_policy_decisions.jsonl")
         self.patch(feedback, "_jobs", queue.Queue(maxsize=20))
         self.patch(hint, "_status_cache", (float("-inf"), {}))
+        self.patch(scales, "extract", Mock(return_value=({}, None)))
         self.patch(quality, "evaluate", Mock(return_value=None))
         self.patch(agent, "submission_wording", Mock(return_value=None))
         self.addCleanup(patch.stopall)
-        self.patch_env = patch.dict("os.environ", {"OJ_AUTO_FEEDBACK": "1"})
+        self.patch_env = patch.dict("os.environ", {"OJ_AUTO_FEEDBACK": "1", "OJ_APPROACH_HINT": "0"})
         self.patch_env.start()
         self.addCleanup(self.patch_env.stop)
         db.init_db()

@@ -6,16 +6,20 @@ export type Problem = Brief & { title_en: string; statement: { vi?: Section | nu
   time_limit_ms: number; memory_limit_mb: number; n_tests: number; source_note: string; source_url: string; license: string;
   status_note: string; has_reference: boolean; is_owner: boolean };
 export type TestRes = { test: number; verdict: string; ms: number; kb: number };
-export type HintSource = { served_by: string; label: string; fallback_reason: string | null; latency_s: number | null };
+export type HintSource = { served_by: string; label: string; fallback_reason: string | null; latency_s: number | null; approach_stage?: string };
 export type LearnerSummary = { level: string; level_name: string; theta: number; theta_sd: number; n_obs: number;
   min_obs: number; confident: boolean; progress_to_next: number | null; source: Record<string, string> };
 export type QualityCriterion = { level: 1 | 2 | 3 | 4 | "N/A" | null;
   evidence: { line: number; end?: number; note: string }[]; reason: string; template_lines?: number[] };
 export type Quality = { rubric: "v1.5"; B1: QualityCriterion; B2: QualityCriterion; B3: QualityCriterion };
+export type Diagnosis = { estimated_level: string; vocab: string; signals: {
+  S1: null; S2: string; S3: string; S4: { group: string; pass_band: string | null } | null; S5: number | string | null;
+} };
+export type Knowledge = { level: string | null; n_defined: number };
 export type SubmissionReport = {
   verdict: string; passed: number; total: number; first_failed_test: number | null;
   learner: LearnerSummary | null; has_hint: boolean; hint_unavailable: string | null;
-  hint?: string | null; quality?: Quality | null; wording?: { tests?: string; learner?: string; next?: string } | null;
+  diagnosis?: Diagnosis | null; knowledge?: Knowledge | null; hint?: string | null; quality?: Quality | null; wording?: { tests?: string; learner?: string; next?: string; diagnosis?: string } | null;
 };
 export type Feedback = { status: "pending" | "ready" | "none" | "error" | "skipped_busy" | "skipped_limit";
   hint: string | null; served_by: string | null; fallback_reason: string | null;
@@ -23,7 +27,7 @@ export type Feedback = { status: "pending" | "ready" | "none" | "error" | "skipp
 export type Submission = { id: string; problem_slug: string; problem_title: string; language: string; status: string; verdict: string | null;
   passed: number; total: number; max_ms: number; max_kb: number; created_at: number; results?: TestRes[]; compile_error: string | null;
   error: string | null; source?: string; user?: string; learner?: LearnerSummary | null;
-  learner_before?: LearnerSummary | null; feedback?: Feedback | null; quality?: Quality | null };
+  learner_before?: LearnerSummary | null; feedback?: Feedback | null; quality?: Quality | null; diagnosis?: Diagnosis | null; knowledge?: Knowledge | null };
 
 export class ApiError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { HintSource, Quality, Submission, SubmissionReport, VERDICT_VI } from "../api";
+import { Diagnosis, HintSource, Knowledge, Quality, Submission, SubmissionReport, VERDICT_VI } from "../api";
 import { Md } from "../md";
 
 export const loadingHint = "Mô hình gợi ý đang nạp (vài phút); tạm dùng trợ lý chung";
@@ -7,6 +7,7 @@ export const loadingHint = "Mô hình gợi ý đang nạp (vài phút); tạm d
 export const hintReasons: Record<string, string> = {
   m2_not_ready: "M3 chưa sẵn sàng",
   m2_unavailable: "không lấy được trạng thái M3",
+  no_reference: "Chưa có lời giải tham chiếu",
   parse_error: "không đọc được JSON từ mô hình gợi ý",
   m2_error: "lỗi M3",
   insufficient_evidence_shown: "chưa đủ bằng chứng",
@@ -18,12 +19,16 @@ export const hintLabels: Record<string, string> = {
   "m2:m2-hint-gemma4-e4b": "M2 Gemma 4 E4B + LoRA (A6000)",
   "fallback:agent": "Trợ lý chung",
   agent: "Trợ lý chung",
+  "agent+ref": "Tầng Hướng giải",
   "m2+agent": "Trợ lý chung dựa trên gợi ý M3",
 };
 
 export function HintCredit({ source }: { source: HintSource }) {
   const { served_by, label, fallback_reason } = source;
   const reason = fallback_reason && hintReasons[fallback_reason];
+  if (served_by === "agent+ref") {
+    return <div className="small muted">Hướng giải ({source.approach_stage}){reason ? ` · ${reason}` : ""}</div>;
+  }
   const text = served_by === "m2+agent" ? "Trợ lý chung giải thích dựa trên gợi ý M3" : served_by === "fallback:agent" || served_by === "agent"
     ? "Trợ lý chung trả lời" + (reason ? ` (${reason})` : "")
     : fallback_reason === "insufficient_evidence_shown"
@@ -121,6 +126,18 @@ export function CodeQuality({ quality }: { quality: Quality }) {
   </section>;
 }
 
+export function SubmissionDiagnosis({ diagnosis, knowledge, wording }: {
+  diagnosis: Diagnosis; knowledge?: Knowledge | null; wording?: string;
+}) {
+  const { S2, S4 } = diagnosis.signals;
+  return <section aria-label="Chẩn đoán bài nộp">
+    <b>Chẩn đoán bài nộp (Thang C, rút gọn)</b>
+    <p>{wording || `S2: ${S2} · ${S4?.group ?? "Chưa có dữ liệu phán quyết"}${S4?.pass_band ? ` · Qua ${S4.pass_band} test` : ""}`}</p>
+    <p>Mức kiến thức thể hiện (ước lượng) · {knowledge?.level || "Chưa đủ bài để kết luận"}</p>
+    <p className="small muted">Ước lượng từ một bài nộp, chưa hiệu chỉnh; không dùng để kết luận trình độ.</p>
+  </section>;
+}
+
 export function AssistantSubmissionReport({ report }: { report: SubmissionReport }) {
   const estimate = report.learner;
   const [hidden, setHidden] = useAutoHintVisibility();
@@ -129,6 +146,7 @@ export function AssistantSubmissionReport({ report }: { report: SubmissionReport
       {report.first_failed_test !== null && ` · Test ẩn sai đầu tiên #${report.first_failed_test}`}</p>
     <p><b>Ước lượng trình độ</b> · {report.wording?.learner || (estimate?.confident ? `${estimate.level} · ${estimate.level_name}`
       : estimate ? `Chưa đủ dữ liệu (${estimate.n_obs}/${estimate.min_obs})` : "Chưa xác định")}</p>
+    {report.diagnosis && <SubmissionDiagnosis diagnosis={report.diagnosis} knowledge={report.knowledge} wording={report.wording?.diagnosis} />}
     {report.quality && <CodeQuality quality={report.quality} />}
     {report.has_hint && <div><b>Gợi ý tự động (mức 1)</b>{" "}
       <button className="btn ghost small" aria-expanded={!hidden} onClick={() => setHidden(!hidden)}>

@@ -368,12 +368,14 @@ def _thread_messages(s, thread):
     ids = {entry["submission_report"] for entry in thread.messages if entry.get("submission_report")}
     reports = {}
     if ids:
-        for sub in s.query(db.Submission).filter(db.Submission.id.in_(ids), db.Submission.user_id == thread.user_id):
+        for sub in s.query(db.Submission).filter(db.Submission.id.in_(ids), db.Submission.user_id == thread.user_id,
+                                                 db.Submission.created_at > (thread.cleared_at or 0)):
             report = (sub.feedback or {}).get("report")
             if report:
-                reports[sub.id] = {**report, "hint": sub.feedback.get("hint"), "quality": sub.quality}
+                reports[sub.id] = {"at": sub.created_at,
+                                   "report": {**report, "hint": sub.feedback.get("hint"), "quality": sub.quality}}
     return [
-        {**entry, "report": reports[entry["submission_report"]]} if entry.get("submission_report") else entry
+        {**entry, **reports[entry["submission_report"]]} if entry.get("submission_report") else entry
         for entry in thread.messages if not entry.get("submission_report") or entry["submission_report"] in reports
     ]
 
@@ -388,15 +390,18 @@ def get_thread(slug: str, u=Depends(current_user)):
     with db.SessionLocal() as s:
         p = _get_problem(s, slug, u); t = _thread(s, u, p)
         messages = _thread_messages(s, t)
-    return {"messages": messages, "hint_level": t.hint_level, "m3_loading": p.owner_id != u.id and hint.loading()}
+    return {"messages": messages, "hint_level": t.hint_level, "cleared_at": t.cleared_at,
+            "m3_loading": p.owner_id != u.id and hint.loading()}
 
 
 @app.delete("/api/problems/{slug}/assistant")
 def clear_thread(slug: str, u=Depends(current_user)):
     with db.thread_lock, db.SessionLocal() as s:
         p = _get_problem(s, slug, u); t = _thread(s, u, p)
-        t.messages = []; t.hint_level = 0; t.last_hint = None; s.commit()
-        return {"ok": True}
+        t.messages = []; t.hint_level = 0; t.last_hint = None
+        t.cleared_at = cleared_at = time.time()
+        s.commit()
+        return {"ok": True, "cleared_at": cleared_at}
 
 
 @app.post("/api/problems/{slug}/assistant")
@@ -452,6 +457,8 @@ def chat(slug: str, r: ChatReq, u=Depends(current_user)):
             if ans is not None:
                 with db.thread_lock, db.SessionLocal() as s2:
                     tt = s2.get(db.Thread, t.id)
+                    if tt.cleared_at != t.cleared_at:
+                        return
                     tt.messages = tt.messages + [{"role": "user", "content": r.message, "at": time.time()},
                                                  {"role": "assistant", "content": ans, "hint_source": source, "tools": [e for e in events if e["event"] == "tool" and e.get("status") == "finished"], "at": time.time()}]
                     if saved:

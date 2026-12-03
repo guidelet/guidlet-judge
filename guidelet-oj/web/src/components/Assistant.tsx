@@ -12,32 +12,46 @@ const HINTS = ["Gợi ý 1", "Gợi ý 2", "Gợi ý 3", "Lời giải"];
 export default function Assistant({ slug, closeControl, open, getCode, language, isOwner, ask, onAsked, loggedIn, submission }: {
   slug: string; closeControl: React.ReactNode; open: boolean; getCode: () => string; language: string; isOwner: boolean;
   ask: string | null; onAsked: () => void; loggedIn: boolean; submission: Submission | null }) {
-  const reportKey = submission?.feedback?.report ? submission.id : undefined;
+  const [clearedAt, setClearedAt] = useState<number | null>(null);
+  const currentSubmission = loggedIn && clearedAt !== null && submission && submission.created_at > clearedAt ? submission : null;
+  const reportKey = currentSubmission?.feedback?.report ? currentSubmission.id : undefined;
   const [msgs, setMsgs] = useState<Msg[]>([]); const [live, setLive] = useState<Tool[]>([]);
   const [text, setText] = useState(""); const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"hoc" | "luyen">("hoc"); const [level, setLevel] = useState(0);
   const [loading, setLoading] = useState(false);
   const lastLoadedReport = useRef<string>();
+  const generation = useRef(0);
+  const [clearing, setClearing] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!loggedIn) return;
     let active = true;
+    const revision = generation.current;
     api(`/api/problems/${slug}/assistant`).then(t => {
-      if (active) { setMsgs(t.messages); setLevel(t.hint_level); setLoading(t.m3_loading); }
+      if (active && revision === generation.current) {
+        setMsgs(t.messages); setLevel(t.hint_level); setLoading(t.m3_loading); setClearedAt(t.cleared_at ?? 0);
+      }
     }).catch(() => {});
     return () => { active = false; lastLoadedReport.current = undefined; };
   }, [slug, loggedIn]);
   useEffect(() => {
-    if (!loggedIn || busy || !reportKey || lastLoadedReport.current === reportKey) return;
+    if (!loggedIn || busy || clearing || !reportKey || lastLoadedReport.current === reportKey) return;
     let active = true;
+    const revision = generation.current;
     api(`/api/problems/${slug}/assistant`).then(t => {
-      if (!active) return;
+      if (!active || revision !== generation.current) return;
+      if ((t.cleared_at ?? 0) > (clearedAt ?? 0)) {
+        setClearedAt(t.cleared_at);
+        setMsgs(t.messages);
+        setLevel(t.hint_level);
+        return;
+      }
       const report = (t.messages as Msg[]).find(m => m.submission_report === reportKey);
       if (report) setMsgs(messages => [...messages.filter(m => m.submission_report !== reportKey), report]);
       lastLoadedReport.current = reportKey;
     }).catch(() => {});
     return () => { active = false; };
-  }, [reportKey, loggedIn, busy, slug]);
+  }, [reportKey, loggedIn, busy, slug, clearing, clearedAt]);
   useEffect(() => {
     if (!loggedIn || isOwner || !loading) return;
     let stop = false;
@@ -47,14 +61,16 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
     return () => { stop = true; clearInterval(timer); };
   }, [loggedIn, isOwner, loading]);
   useEffect(() => { if (open) end.current?.scrollIntoView({ block: "end" }); }, [open, msgs, live, submission?.id, submission?.status, reportKey]);
-  useEffect(() => { if (open && ask && !busy) { send(ask); onAsked(); } }, [open, ask, busy]);
+  useEffect(() => { if (open && ask && !busy && !clearing) { send(ask); onAsked(); } }, [open, ask, busy, clearing]);
 
   const send = async (m: string, lvl = level, hintRequest = false) => {
-    if (!m.trim() || busy) return;
+    if (!m.trim() || busy || clearing) return;
+    const revision = generation.current;
     setMsgs(x => [...x, { role: "user", content: m }]); setText(""); setBusy(true); setLive([]);
     const tools: Tool[] = [];
     let source: HintSource | undefined;
     await sse(`/api/problems/${slug}/assistant`, { message: m, code: getCode(), language, mode: isOwner ? "tac_gia" : mode, hint_level: lvl, hint_request: hintRequest }, (ev, d) => {
+      if (revision !== generation.current) return;
       if (ev === "tool") {
         if (d.status === "started") tools.push({ name: d.name, status: "running" });
         else { const t = [...tools].reverse().find(x => x.name === d.name && x.status === "running"); if (t) { t.status = "done"; t.summary = d.summary; t.ms = d.ms; } }
@@ -68,15 +84,30 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
       else if (ev === "error") setMsgs(x => [...x, { role: "assistant", content: "⚠️ " + d.message }]);
       else if (ev === "done") { setBusy(false); setLive([]); }
     });
-    setBusy(false);
+    if (revision === generation.current) setBusy(false);
   };
   const hint = (i: number) => { const lv = i + 1; setLevel(Math.max(level, lv));
     send(i === 3 ? "Cho mình xem lời giải đầy đủ của bài này." : `Cho mình ${HINTS[i].toLowerCase()} (gợi ý bậc ${lv}, chưa lộ lời giải).`, Math.max(level, lv), i < 3); };
-  const clear = async () => { await api(`/api/problems/${slug}/assistant`, { method: "DELETE" }); setMsgs([]); setLevel(0); };
+  const clear = async () => {
+    setClearing(true);
+    try {
+      const result = await api<{ cleared_at: number }>(`/api/problems/${slug}/assistant`, { method: "DELETE" });
+      generation.current++;
+      lastLoadedReport.current = undefined;
+      setClearedAt(result.cleared_at);
+      setMsgs([]); setLevel(0); setLive([]); setBusy(false); setLoading(false);
+    } catch (error) {
+      setMsgs(previous => [...previous, { role: "assistant", content: `⚠️ ${(error as Error).message}` }]);
+    } finally {
+      setClearing(false);
+    }
+  };
 
   let messages = msgs;
-  if (submission?.status === "done" && submission.verdict && !msgs.some(m => m.submission_report === submission.id)) {
-    const { verdict, passed, total, learner, quality, diagnosis, knowledge, feedback } = submission;
+  if (currentSubmission?.status === "done" && currentSubmission.verdict && !msgs.some(m => m.submission_report === currentSubmission.id)) {
+    const submission = currentSubmission;
+    const verdict = currentSubmission.verdict;
+    const { passed, total, learner, quality, diagnosis, knowledge, feedback } = submission;
     messages = [...msgs, {
       role: "assistant", content: "", submission_report: submission.id, at: submission.created_at,
       report: {
@@ -93,7 +124,7 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
         <button className={mode === "luyen" ? "on" : ""} onClick={() => setMode("luyen")} title="Chỉ chỉ ra lỗi, không gợi ý thuật toán">Luyện</button></div>}
       {isOwner && <span className="small muted">chế độ tác giả</span>}
       <span style={{ marginLeft: "auto" }} />
-      {msgs.length > 0 && <button className="btn ghost small" onClick={clear}>Xoá hội thoại</button>}
+      {loggedIn && messages.length > 0 && <button className="btn ghost small" disabled={clearing} onClick={clear}>Xoá hội thoại</button>}
       {closeControl}
     </div>
     <div className="pc"><div className="chat">

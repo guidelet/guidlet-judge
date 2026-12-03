@@ -80,6 +80,31 @@ class SubmissionFixture(unittest.TestCase):
 
 
 class SubmissionTests(SubmissionFixture):
+    def test_clear_timestamp_filters_reports_and_blocks_late_old_feedback(self):
+        finished = self.judged("AC")
+        self.run_job()
+        old = self.judged("AC")
+        self.assertEqual(len(main.get_thread("test", self.user)["messages"]), 2)
+
+        cleared = main.clear_thread("test", self.user)["cleared_at"]
+        self.assertGreater(cleared, 0)
+        with db.SessionLocal() as s:
+            thread = s.get(db.Thread, self.thread.id)
+            self.assertEqual((thread.cleared_at, thread.hint_level), (cleared, 0))
+            # Even a stale report entry must be filtered by submission creation time.
+            thread.messages = [{"submission_report": finished, "at": cleared + 1}]
+            s.commit()
+        self.assertEqual(main.get_thread("test", self.user)["messages"], [])
+
+        self.run_job()
+        self.assertIsNotNone(self.get(old)["feedback"]["report"])
+        self.assertEqual(main.get_thread("test", self.user)["messages"], [])
+        new = self.judged("AC")
+        self.run_job()
+        thread = main.get_thread("test", self.user)
+        self.assertEqual(thread["cleared_at"], cleared)
+        self.assertEqual([m["submission_report"] for m in thread["messages"]], [new])
+
     def test_nullable_feedback_migration_preserves_existing_submission(self):
         sid = self.add_submission(status="done", verdict="AC")
         with db.engine.begin() as conn:

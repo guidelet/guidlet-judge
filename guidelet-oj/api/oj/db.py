@@ -117,6 +117,7 @@ class Thread(Base):
     messages: Mapped[list] = mapped_column(JSON, default=list)               # [{role, content, events?}]
     last_hint: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     hint_level: Mapped[int] = mapped_column(Integer, default=0)
+    cleared_at: Mapped[float] = mapped_column(Float, default=0, server_default="0")
     updated_at: Mapped[float] = mapped_column(Float, default=now)
 
 
@@ -154,7 +155,8 @@ class AuditLog(Base):
 _ADDED = {"users": [("active", "BOOLEAN NOT NULL DEFAULT 1"), ("must_change_password", "BOOLEAN NOT NULL DEFAULT 0")],
           "problems": [("approach_profile", "JSON")],
           "submissions": [("feedback", "JSON"), ("quality", "JSON"), ("diagnosis", "JSON")],
-          "threads": [("title", "VARCHAR(120) NOT NULL DEFAULT ''"), ("draft", "JSON"), ("last_hint", "JSON")]}
+          "threads": [("title", "VARCHAR(120) NOT NULL DEFAULT ''"), ("draft", "JSON"), ("last_hint", "JSON"),
+                      ("cleared_at", "FLOAT NOT NULL DEFAULT 0")]}
 
 
 def init_db():

@@ -110,7 +110,9 @@ def process(sid, stamp):
     value["report"] = report
     value["auto_processed"] = True
     if _complete(sid, stamp, value, assessment=assessment, saved=saved, sub=sub):
-        hint.trajectory(user, problem, "hoc", 1, meta, text, submission=sub)
+        kind = "hint_m2_auto" if report["has_hint"] else "submission_report"
+        hint.trajectory(user, problem, "hoc", 1 if report["has_hint"] else 0, meta, text,
+                        submission=sub, kind=kind)
 
 
 def _complete(sid, stamp, value, *, assessment=None, saved=None, sub=None):

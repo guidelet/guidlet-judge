@@ -97,6 +97,9 @@ class SubmitAssistantTests(SubmissionFixture):
         self.assertFalse(report["has_hint"])
         self.assertIsNone(report["hint"])
         self.assertEqual(self.get(sid)["quality"], quality_fixture())
+        row = self.trajectories()[-1]
+        self.assertEqual(row["task"]["kind"], "submission_report")
+        self.assertEqual(row["task"]["hint_level"], 0)
 
     def test_04_low_observations_do_not_expose_a_level_label(self):
         self.selected()

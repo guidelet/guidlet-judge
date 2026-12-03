@@ -69,3 +69,11 @@ def test_higher_stages_keep_reference_and_existing_behavior(run_hint, stage):
 def test_h1_limits_safe_response_to_three_sentences(run_hint):
     (answer, _, _), _, _ = run_hint("Đọc đề. Xem dữ liệu vào. Kiểm tra ràng buộc. Thử tay.")
     assert answer == "Đọc đề. Xem dữ liệu vào. Kiểm tra ràng buộc."
+
+def test_h1_replaces_code_rejected_by_protected(run_hint):
+    text = "```python\nprint(n)\n```"
+    assert not approach.h1_leak(text, REFERENCE, STATEMENT)[0]
+    (answer, meta, _), _, _ = run_hint(text)
+    assert answer == approach.H1_FALLBACK
+    assert meta["h1_guard"] == "replaced"
+    assert meta["h1_guard_reason"] == "code"

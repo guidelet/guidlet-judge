@@ -106,14 +106,24 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
           <div className={m.report ? "msg assistant workspace-feedback" : "msg assistant"}>{m.report ? <AssistantSubmissionReport report={m.report} at={m.submission_report === submission?.id ? submission?.created_at ?? m.at : m.at} /> : <Md text={m.content} />}{m.hint_source && <HintCredit source={m.hint_source} />}</div></div>)}
       {busy && <div className="tools">{live.length ? live.map((t, j) => <div key={j}><span className={t.status === "done" ? "ok" : "run"}>{t.status === "done" ? "✓" : "◌"}</span>{TOOL_VI[t.name] || t.name}{t.summary ? ` · ${t.summary}` : "…"}</div>) : <div><span className="run">◌</span>Đang suy nghĩ…</div>}</div>}
       {loggedIn && !isOwner && mode === "hoc" && loading && <p className="small muted" role="status">{loadingHint}</p>}
-      {loggedIn && !isOwner && mode === "hoc" && <div className="hints">{HINTS.map((h, i) => <button key={h} className={level > i ? "done" : ""} disabled={busy} onClick={() => hint(i)}>{h}{i === 3 && level < 4 ? " 🔒" : ""}</button>)}</div>}
       {loggedIn && !messages.length && <div className="quick">
         {["Vì sao bài mình sai?", "Code mình có bị chậm không?", "Giải thích đề giúp mình", "Gợi ý bài tương tự"].map(q => <button key={q} onClick={() => send(q)} disabled={busy}>{q}</button>)}</div>}
       <div ref={end} />
     </div></div>
-    {loggedIn && <form className="compose" onSubmit={e => { e.preventDefault(); send(text); }}>
-      <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Hỏi trợ lý về đề hoặc code của bạn…" aria-label="Câu hỏi cho trợ lý"
+    {loggedIn && <div className="workspace-assistant-footer">
+      {!isOwner && mode === "hoc" && <div className="hints" role="group" aria-label="Hướng giải">
+        {HINTS.map((label, index) => {
+          const locked = index === 3 && level < 4;
+          return <button key={label} type="button" className={level > index ? "done" : ""} disabled={busy}
+            aria-label={locked ? "Lời giải đang khóa" : undefined} onClick={() => hint(index)}>
+            {index < 3 ? `Hướng giải ${index + 1}` : label}{locked && <span aria-hidden="true"> 🔒</span>}
+          </button>;
+        })}
+      </div>}
+      <form className="compose" onSubmit={e => { e.preventDefault(); send(text); }}>
+      <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Hỏi trợ lý…" aria-label="Câu hỏi cho trợ lý"
         onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }} rows={1} />
-      <button className="btn primary" disabled={busy || !text.trim()}>Gửi</button></form>}
+      <button className="btn primary" disabled={busy || !text.trim()}>Gửi</button></form>
+    </div>}
   </>);
 }

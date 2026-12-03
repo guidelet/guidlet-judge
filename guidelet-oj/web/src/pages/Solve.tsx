@@ -69,6 +69,10 @@ export default function Solve() {
   };
   const doSubmit = async () => {
     if (needLogin()) return; setTtab("result");
+    if (!code.trim()) {
+      setSub({ status: "error", error: "Chưa có mã để nộp. Hãy viết mã vào trình soạn thảo trước." } as any);
+      return;
+    }
     try { setSub(await api<Submission>(`/api/problems/${slug}/submit`, { method: "POST", json: { language: lang, source: code } })); }
     catch (e: any) { setSub({ status: "error", error: e.message } as any); }
   };

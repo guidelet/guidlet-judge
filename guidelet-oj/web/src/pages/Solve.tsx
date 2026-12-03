@@ -1,4 +1,3 @@
-import { SubmissionFeedback } from "../components/SubmissionFeedback";
 import { useEffect, useRef, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import Editor from "@monaco-editor/react";
@@ -9,7 +8,7 @@ import Layout4 from "../components/Layout4";
 import Assistant from "../components/Assistant";
 import { Loading } from "../components/Brand";
 
-type RunRes = { compile_error?: string; results: { id: string; verdict: string; stdout: string; stderr: string; ms: number }[] };
+type RunRes = { compile_error?: string; results: { id: string; verdict: string; stdout: string; stderr: string; ms: number; input?: string; expected?: string }[] };
 const ls = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch {} } };
 const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches;
 
@@ -64,7 +63,13 @@ export default function Solve() {
   const needLogin = () => { if (!me) { nav("/dang-nhap"); return true; } return false; };
   const doRun = async (custom: boolean) => {
     if (needLogin()) return; setRunning(true); setTtab(custom ? "custom" : "samples"); setRun(null);
-    try { setRun(await api<RunRes>(`/api/problems/${slug}/run`, { method: "POST", json: { language: lang, source: code, stdin: custom ? stdin : null } })); }
+    try {
+      const response = await api<RunRes>(`/api/problems/${slug}/run`, { method: "POST", json: { language: lang, source: code, stdin: custom ? stdin : null } });
+      setRun({ ...response, results: response.results.map(result => ({
+        ...result, input: custom ? stdin : p.samples[+result.id]?.input,
+        expected: custom ? undefined : p.samples[+result.id]?.output,
+      })) });
+    }
     catch (e: any) { setRun({ compile_error: e.message, results: [] }); } finally { setRunning(false); }
   };
   const doSubmit = async () => {
@@ -81,9 +86,12 @@ export default function Solve() {
 
   return (
     <div className="ws-wrap">
-      <Layout4 loggedIn={!!me} panels={grip => ({
+      <Layout4 question={ask}
+        failedSubmissionId={sub?.problem_slug === slug && sub.status === "done" && sub.verdict && sub.verdict !== "AC" ? sub.id : undefined}
+        renderChat={(closeControl, open) => <Assistant key={slug} slug={slug} closeControl={closeControl} open={open} getCode={() => codeRef.current} language={lang} isOwner={p.is_owner} ask={ask} onAsked={() => setAsk(null)} loggedIn={!!me} submission={sub?.problem_slug === slug ? sub : null} />}
+        panels={{
         stmt: <>
-          <div className="ph">{grip("stmt")}<div className="tabs">
+          <div className="ph"><div className="tabs">
             <button className={tab === "stmt" ? "on" : ""} onClick={() => setTab("stmt")}>Đề bài</button>
             <button className={tab === "subs" ? "on" : ""} onClick={() => setTab("subs")}>Bài nộp<em>{subs.length}</em></button>
             <button className={tab === "similar" ? "on" : ""} onClick={() => setTab("similar")}>Tương tự</button></div></div>
@@ -116,9 +124,8 @@ export default function Solve() {
                   <span>{q.title}<div className="small muted">{tagsHidden ? "giống về cấu trúc" : "chung: " + (q.shared_tags || []).map(t => tagVi(tags, t)).join(", ")}</div></span></Link>)
                   : <p className="small muted">Chưa có đề phù hợp.</p>}</div>)}</div>}
           </div></>,
-        chat: <Assistant slug={slug} grip={grip("chat")} getCode={() => codeRef.current} language={lang} isOwner={p.is_owner} ask={ask} onAsked={() => setAsk(null)} loggedIn={!!me} reportKey={sub?.feedback?.report && sub.problem_slug === slug ? sub.id : undefined} />,
         code: <>
-          <div className="ph ebar">{grip("code")}
+          <div className="ph ebar">
             <select value={lang} onChange={e => setLang(e.target.value)} aria-label="Ngôn ngữ">{Object.entries(LANGS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
             <span className="muted small">Tự lưu nháp</span>
             <button className="btn ghost small" style={{ marginLeft: "auto" }} onClick={() => setCode(LANGS[lang].tpl)}>Mẫu</button></div>
@@ -127,7 +134,7 @@ export default function Solve() {
               options={{ fontSize: 13.5, minimap: { enabled: false }, scrollBeyondLastLine: false, automaticLayout: true, tabSize: 4, fontFamily: "JetBrains Mono, monospace" }} />
           </div></>,
         tests: <>
-          <div className="ph">{grip("tests")}<div className="tabs">
+          <div className="ph"><div className="tabs">
             <button className={ttab === "samples" ? "on" : ""} onClick={() => setTtab("samples")}>Test mẫu</button>
             <button className={ttab === "custom" ? "on" : ""} onClick={() => setTtab("custom")}>Test tự tạo</button>
             <button className={ttab === "result" ? "on" : ""} onClick={() => setTtab("result")}>Kết quả</button></div>
@@ -140,7 +147,11 @@ export default function Solve() {
               <><span className="v CE">Lỗi biên dịch</span><pre className="out">{run.compile_error}</pre></> :
               run.results.map(r => <div key={r.id}><div className="vline"><span className={"v " + r.verdict}>{r.verdict}</span>
                 <b>{ttab === "custom" ? "Test tự tạo" : `Ví dụ ${+r.id + 1}`}</b><span className="r">{r.ms} ms</span></div>
-                <pre className="out">{r.stdout || "(không in gì)"}</pre>{r.stderr && <pre className="out" style={{ color: "var(--bad)" }}>{r.stderr}</pre>}</div>)))}
+                <table className="t workspace-test-data">
+                  <thead><tr><th>Đầu vào</th>{r.expected !== undefined && <th>Kỳ vọng</th>}<th>Code của bạn</th></tr></thead>
+                  <tbody><tr><td><pre>{r.input}</pre></td>{r.expected !== undefined && <td><pre>{r.expected}</pre></td>}
+                    <td><pre>{r.stdout || "(không in gì)"}</pre></td></tr></tbody>
+                </table>{r.stderr && <pre className="out" style={{ color: "var(--bad)" }}>{r.stderr}</pre>}</div>)))}
             {ttab === "samples" && !run && !running && <p className="muted small">Bấm “Chạy thử” để chạy code trên {p.samples.length} ví dụ của đề.</p>}
             {ttab === "result" && (!sub ? <p className="muted small">Bấm “Nộp bài” để chấm trên {p.n_tests} test.</p> :
               sub.status === "error" && !sub.id ? <p className="err">{sub.error}</p> : <>
@@ -151,14 +162,13 @@ export default function Solve() {
               <div className="sq">{Array.from({ length: sub.total }, (_, i) => { const r = sub.results?.find(x => x.test === i + 1); const now = !r && !sub.verdict && sub.status === "judging" && i === (sub.results?.length || 0); return <i key={i} className={(r?.verdict || "") + (now ? " cur" : "")} title={r ? `Test ${i + 1}: ${r.verdict} · ${r.ms} ms` : `Test ${i + 1}`} />; })}</div>
               {sub.compile_error && <pre className="out">{sub.compile_error}</pre>}
               {sub.error && <p className="err">Lỗi hệ thống khi chấm: {sub.error}</p>}
-              <SubmissionFeedback submission={sub} />
               {sub.verdict && sub.verdict !== "AC" && sub.verdict !== "IE" && <div className="aicta"><span>✦</span>
                 <span>{sub.verdict === "TLE" ? "Bài chạy quá thời gian. Trợ lý có thể đo độ phức tạp của code." : sub.verdict === "CE" ? "Trợ lý có thể giải thích lỗi biên dịch." : "Trợ lý có thể tìm test nhỏ làm bài sai."}</span>
                 <button onClick={() => setAsk(sub.verdict === "TLE" ? "Bài mình bị TLE, vì sao vậy?" : sub.verdict === "CE" ? "Giải thích lỗi biên dịch giúp mình." : `Bài mình bị ${sub.verdict}, tìm giúp mình test làm sai.`)}>Hỏi trợ lý</button></div>}
               {sub.verdict === "AC" && <div className="aicta"><span>✓</span><span>Chính xác! Thử một bài cùng ý tưởng nhưng khó hơn.</span><button onClick={() => setTab("similar")}>Xem bài tương tự</button></div>}
               {sub.id && <Link className="small" to={`/bai-nop/${sub.id}`}>Xem chi tiết bài nộp</Link>}</>)}
           </div></div></>,
-      })} />
+      }} />
     </div>
   );
 }

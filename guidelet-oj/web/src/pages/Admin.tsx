@@ -4,6 +4,7 @@ import Editor from "@monaco-editor/react";
 import { api, ago, diffClass, LANGS } from "../api";
 import { Md } from "../md";
 import { useApp } from "../App";
+import { HintCredit, hintLabels, hintReasons, loadingHint } from "../components/SubmissionFeedback";
 import { Empty, Loading } from "../components/Brand";
 
 const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches;
@@ -66,6 +67,27 @@ function Overview() {
 }
 function HintModels() {
   const [d, setD] = useState<any>(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const [stats, setStats] = useState<any>(null);
+  const [feedback, setFeedback] = useState<{ enabled: boolean; env_enabled: boolean } | null>(null);
+  const [features, setFeatures] = useState<Record<string, { enabled: boolean; env_enabled: boolean }>>({});
+  const toggleFeature = async (name: string, enabled: boolean) => {
+    setBusy(true); setErr("");
+    try { setFeatures(await api("/api/admin/assistant-features", { method: "POST", json: { name, enabled } })); }
+    catch (e: any) { setErr(e.message); }
+    finally { setBusy(false); }
+  };
+  const loadStats = () => api("/api/admin/hint-stats").then(setStats).catch(e => setErr(e.message));
+  useEffect(() => {
+    loadStats();
+    api("/api/admin/auto-feedback").then(setFeedback).catch(e => setErr(e.message));
+    api("/api/admin/assistant-features").then(setFeatures).catch(e => setErr(e.message));
+  }, []);
+  const toggleFeedback = async (enabled: boolean) => {
+    setBusy(true); setErr("");
+    try { setFeedback(await api("/api/admin/auto-feedback", { method: "POST", json: { enabled } })); }
+    catch (e: any) { setErr(e.message); }
+    finally { setBusy(false); }
+  };
   const load = () => api("/api/admin/hint-models").then(setD).catch(e => setErr(e.message));
   useEffect(() => { load(); const t = setInterval(load, 8000); return () => clearInterval(t); }, []);
   const pick = async (id: string) => { setBusy(true); setErr(""); try { setD(await api("/api/admin/hint-models", { method: "POST", json: { model: id } })); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } };
@@ -76,6 +98,33 @@ function HintModels() {
       <span><b>{c.label}</b>{c.hf && <div className="small muted mono">{c.hf}</div>}</span>
       <span className={"v " + (c.ready ? "AC" : c.loading ? "TLE" : "")}>{c.ready ? "sẵn sàng" : c.loading ? "đang nạp" : "chưa nạp"}</span></label>)}
     {err && <p className="err">{err}</p>}
+    {d.m3_loading && <p className="small muted" role="status">{loadingHint}</p>}
+    {feedback && <label className="hintopt">
+      <input type="checkbox" checked={feedback.enabled} disabled={busy || !feedback.env_enabled}
+        onChange={e => toggleFeedback(e.target.checked)} />
+      Phản hồi tự động sau khi nộp bài
+      {!feedback.env_enabled && <span className="small muted">Đã tắt qua cấu hình máy chủ</span>}
+    </label>}
+    {Object.entries({ text_hint_routing: "Hỏi đáp dựa trên gợi ý M3", approach_hint: "Hướng giải cho người học", quality: "Ước lượng chất lượng code theo Barem v1.5" })
+      .map(([name, label]) => features[name] && <label key={name} className="hintopt">
+        <input type="checkbox" checked={features[name].enabled} disabled={busy || !features[name].env_enabled}
+          onChange={e => toggleFeature(name, e.target.checked)} />
+        {label}
+        {!features[name].env_enabled && <span className="small muted">Đã tắt qua cấu hình máy chủ</span>}
+      </label>)}
+    <h3>Nguồn gợi ý trong 7 ngày qua</h3>
+    <button className="btn ghost small" onClick={loadStats}>Cập nhật số đếm</button>
+    {stats && <>
+      {Object.keys(stats.served_by).length === 0 && <p className="small muted">Chưa có dữ liệu nguồn gợi ý.</p>}
+      {[
+        { title: "Nguồn trả lời", counts: stats.served_by, labels: hintLabels },
+        { title: "Lý do chuyển hoặc thiếu bằng chứng", counts: stats.fallback_reason, labels: hintReasons },
+      ].map(({ title, counts, labels }) => Object.keys(counts).length > 0 &&
+        <div key={title}><b className="small">{title}</b>
+          <ul className="small">{Object.entries(counts).map(([key, n]) => <li key={key}>{labels[key] || key} · {String(n)}</li>)}</ul>
+        </div>)}
+      {stats.truncated && <p className="small muted">Số đếm chỉ gồm tối đa 1 MiB cuối mỗi tệp nhật ký theo ngày.</p>}
+    </>}
     {!!d.log?.length && <pre className="out swlog">{d.log.join("\n")}</pre>}
     <p className="small muted">Log đầy đủ trên gpu3: <code>~/guidelet-oj/data/hint-switch.log</code>. A6000 chỉ đủ VRAM cho một model M2 mỗi lúc; chọn model khác sẽ nạp lại khoảng 2–3 phút. Khi model chưa sẵn sàng, nút Gợi ý tự dùng trợ lý chung.</p>
   </div>;
@@ -233,6 +282,7 @@ function SubDetail() {
       <b>{d.user} · {d.problem_slug} · {d.passed}/{d.total}</b><span className="muted small">{when(d.created_at)}</span>
       <button className="btn" onClick={() => api(`/api/admin/submissions/${id}/rejudge`, { method: "POST" }).then(() => { setMsg("Đã xếp chấm lại"); setTimeout(load, 3000); })}>Chấm lại</button>{msg && <span className="small">{msg}</span>}</div>
     {d.error && <p className="err">{d.error}</p>}{d.compile_error && <pre className="out">{d.compile_error}</pre>}
+    {d.feedback?.hint && d.feedback?.served_by && <HintCredit source={{ ...d.feedback, label: hintLabels[d.feedback.served_by] || d.feedback.served_by }} />}
     <div className="split2"><div className="tbl"><table className="t"><thead><tr><th>Test</th><th>Kết quả</th><th>Thời gian</th><th>Bộ nhớ</th></tr></thead><tbody>
       {(d.results || []).map((r: any) => <tr key={r.test}><td className="n">{r.test}</td><td><span className={"v " + r.verdict}>{r.verdict}</span></td><td className="n">{r.ms} ms</td><td className="n">{(r.kb / 1024).toFixed(1)} MB</td></tr>)}</tbody></table></div>
       <div className="card" style={{ padding: 0, height: 520, overflow: "hidden" }}><Editor height="100%" language={LANGS[d.language]?.monaco} value={d.source} theme={dark() ? "vs-dark" : "light"} options={{ readOnly: true, minimap: { enabled: false }, fontSize: 13 }} /></div></div></>);

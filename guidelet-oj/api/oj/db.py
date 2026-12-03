@@ -1,4 +1,4 @@
-import json, secrets, time
+import json, secrets, threading, time
 from sqlalchemy import (create_engine, String, Integer, Text, Boolean, Float, ForeignKey, JSON, Index, event)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from .config import DB_URL
@@ -9,6 +9,7 @@ if DB_URL.startswith("sqlite"):
     def _pragma(conn, _):
         c = conn.cursor(); c.execute("PRAGMA journal_mode=WAL"); c.execute("PRAGMA foreign_keys=ON"); c.close()
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
+thread_lock = threading.RLock()
 now = time.time
 nid = lambda p: f"{p}_{secrets.token_hex(6)}"
 
@@ -60,6 +61,7 @@ class Problem(Base):
     status: Mapped[str] = mapped_column(String(12), default="ready")          # draft | building | ready
     status_note: Mapped[str] = mapped_column(Text, default="")
     ref_language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    approach_profile: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ref_source: Mapped[str | None] = mapped_column(Text, nullable=True)       # không bao giờ trả cho client
     n_tests: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[float] = mapped_column(Float, default=now)
@@ -92,6 +94,9 @@ class Submission(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[float] = mapped_column(Float, default=now, index=True)
     finished_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+    diagnosis: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    quality: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    feedback: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class Layout(Base):
@@ -110,6 +115,7 @@ class Thread(Base):
     title: Mapped[str] = mapped_column(String(120), default="")
     draft: Mapped[dict | None] = mapped_column(JSON, nullable=True)                # đề nháp đang soạn trong chat
     messages: Mapped[list] = mapped_column(JSON, default=list)               # [{role, content, events?}]
+    last_hint: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     hint_level: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[float] = mapped_column(Float, default=now)
 
@@ -146,7 +152,9 @@ class AuditLog(Base):
 
 # cột thêm sau lần tạo bảng đầu tiên (SQLite không tự thêm cột)
 _ADDED = {"users": [("active", "BOOLEAN NOT NULL DEFAULT 1"), ("must_change_password", "BOOLEAN NOT NULL DEFAULT 0")],
-          "threads": [("title", "VARCHAR(120) NOT NULL DEFAULT ''"), ("draft", "JSON")]}
+          "problems": [("approach_profile", "JSON")],
+          "submissions": [("feedback", "JSON"), ("quality", "JSON"), ("diagnosis", "JSON")],
+          "threads": [("title", "VARCHAR(120) NOT NULL DEFAULT ''"), ("draft", "JSON"), ("last_hint", "JSON")]}
 
 
 def init_db():

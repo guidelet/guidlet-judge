@@ -4,7 +4,7 @@ Quy trình giống lúc đánh giá M2: (1) chạy code trên ví dụ để có
 (2) gemma4 chẩn đoán lỗi (diagnose prompt, không đưa cách sửa), (3) model hint được chọn viết gợi ý mức L1–L4.
 Model M2 chạy trên A6000 (vLLM + LoRA), gpu3 gọi qua đường hầm SSH 127.0.0.1:8111/8112; điều khiển nạp model qua :8113.
 """
-import json, logging, threading, time, urllib.request
+import json, logging, os, threading, time, urllib.request
 from pathlib import Path
 from .config import OLLAMA_URL, MODEL
 from . import db, judge
@@ -148,6 +148,51 @@ def last_json(text):
     return last
 
 
+def _latest_submission(session, user_id, problem_id):
+    return (session.query(db.Submission).filter_by(user_id=user_id, problem_id=problem_id)
+            .order_by(db.Submission.created_at.desc()).first())
+
+
+def quality_items(quality):
+    """Return the line ranges and unchanged notes eligible for the M3 prompt."""
+    if not quality:
+        return []
+    items = []
+    for level, severity in [(1, "systemic problems"), (2, "local problems")]:
+        for key, name in [("B1", "structure"), ("B2", "naming and clarity"), ("B3", "presentation")]:
+            criterion = quality.get(key) or {}
+            if criterion.get("level") != level:
+                continue
+            for entry in criterion.get("evidence") or []:
+                line = entry["line"]
+                end = entry.get("end") or line
+                note = entry["note"]
+                if not note.strip() or len(note.splitlines()) != 1 or "\n" in note or "\r" in note or "```" in note:
+                    continue
+                items.append((f"{key} {name}: level {level} ({severity})", line, end, note))
+                if len(items) == 6:
+                    return items
+    return items
+
+
+def _normalize_quality_source(code):
+    lines = code.replace("\r\n", "\n").split("\n")
+    return "\n".join(line.rstrip() for line in lines).rstrip("\n")
+
+
+def _quality_evidence(user_id, problem_id, code, submission):
+    if os.environ.get("OJ_M3_QUALITY_CONTEXT", "0") != "1":
+        return [], None
+    if submission is None:
+        with db.SessionLocal() as s:
+            submission = _latest_submission(s, user_id, problem_id)
+    if submission is None:
+        return [], None
+    if _normalize_quality_source(submission.source) != _normalize_quality_source(code):
+        return [], "code_changed"
+    return quality_items(submission.quality), None
+
+
 def evidence(user_id, p, code, language, *, submission=None):
     lines, verdict = [], None
     try:
@@ -164,7 +209,7 @@ def evidence(user_id, p, code, language, *, submission=None):
     except Exception as e:
         lines.append(f"(không chạy được ví dụ: {str(e)[:100]})")
     with db.SessionLocal() as s:
-        sub = submission or s.query(db.Submission).filter_by(user_id=user_id, problem_id=p.id).order_by(db.Submission.created_at.desc()).first()
+        sub = submission or _latest_submission(s, user_id, p.id)
         if sub and sub.verdict:
             bad = next((t for t in sub.results if t["verdict"] != "AC"), None)
             lines.append(f"[S] latest submission: {sub.verdict}, passed {sub.passed}/{sub.total} tests" + (f", first failing hidden test #{bad['test']}" if bad else ""))
@@ -179,7 +224,8 @@ def generate(user, p, code, language, level, emit, *, submission=None):
     t0 = time.monotonic()
     lv = f"L{max(1, min(4, level))}"
     meta = {"hint_model": choice, "hf": cfg.get("hf"), "level": lv, "prompt_version": "m2-pilot-v1",
-            "served_by": "fallback:agent", "fallback_reason": None, "latency_s": 0}
+            "served_by": "fallback:agent", "fallback_reason": None, "latency_s": 0,
+            "quality_context": False, "quality_items": 0}
     if choice == "gemma4-cloud":
         return None, meta
     reason = availability(choice, controller_status())
@@ -209,9 +255,20 @@ def generate(user, p, code, language, level, emit, *, submission=None):
     emit("tool", {"name": "hint_generate", "status": "started", "model": choice})
     meta.update(diagnosis=diag, verdict=verdict)
     try:
+        items, skipped = _quality_evidence(user.id, p.id, code, submission)
+        if skipped:
+            meta["quality_skipped"] = skipped
+        hint_ev = ev
+        if items:
+            rows = ["[Q] automatic code-quality estimate (may be wrong; style only, not correctness)"]
+            for index, (label, line, end, note) in enumerate(items, 1):
+                location = f"line {line}" if line == end else f"lines {line}-{end}"
+                rows.append(f"[Q{index}] {label} · {location}: {note}")
+            hint_ev += "\n\n" + "\n".join(rows)
+            meta.update(quality_context=True, quality_items=len(items))
         h_txt = chat(cfg["url"], choice, [{"role": "system", "content": fill("hint_system.txt", language=lang)},
                                   {"role": "user", "content": fill("hint_user.txt", problem_statement_including_constraints_and_samples=prob, numbered_student_code=numbered,
-                                                                   verdict_or_null=verdict or "null", evidence_or_null=ev,
+                                                                   verdict_or_null=verdict or "null", evidence_or_null=hint_ev,
                                                                    issue_id_and_relevant_region_without_a_repair=target,
                                                                    validated_diagnostic_record=json.dumps(diag, ensure_ascii=False), level=lv)}],
                      extra={"chat_template_kwargs": {"enable_thinking": False}})
@@ -224,7 +281,7 @@ def generate(user, p, code, language, level, emit, *, submission=None):
         raw = h_txt if isinstance(h_txt, str) else json.dumps(h_txt, ensure_ascii=False)
         meta.update(fallback_reason="parse_error", raw_length=len(raw),
                     latency_s=round(time.monotonic() - t0, 1))
-        if user.consent_training:
+        if user.consent_training and not meta["quality_context"]:
             meta["raw_preview"] = raw[:200]
         emit("tool", {"name": "hint_generate", "status": "finished", "summary": "Không đọc được kết quả mô hình"})
         return None, meta

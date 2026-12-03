@@ -94,6 +94,9 @@ def process(sid, stamp):
     text, meta, saved = None, {"served_by": "agent", "fallback_reason": None}, None
     if sub.verdict in FAIL:
         try:
+            # Detached here. The existing completion transaction still owns persistence.
+            if assessment is not None:
+                sub.quality = assessment
             text, meta = hint.answer(user, problem, sub.source, sub.language, 1, "hoc", lambda *_: None,
                                      lambda: None, submission=sub, grounded=True, record=False)
             saved = hint_routing.basis(text, meta, sub.source, 1, sid)

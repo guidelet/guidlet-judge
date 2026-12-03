@@ -138,6 +138,9 @@ def _complete(sid, stamp, value, *, assessment=None, diagnosis=None, saved=None,
             if thread is None:
                 thread = db.Thread(user_id=sub.user_id, problem_id=sub.problem_id, kind="solve", messages=[])
                 s.add(thread)
+            if sub.created_at <= (thread.cleared_at or 0):
+                s.commit()
+                return True
             if not any(entry.get("submission_report") == sid for entry in thread.messages):
                 thread.messages = thread.messages + [{"role": "assistant", "content": "Phản hồi sau khi nộp bài",
                                                       "at": time.time(), "submission_report": sid}]

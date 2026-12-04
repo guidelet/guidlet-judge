@@ -134,12 +134,11 @@ def score(snapshot, deadline, epoch):
 
 
 def template_a(scores):
-    # Provisional cutoffs until the offline v2 fixture and generator can be verified.
     top = max(scores.values())
     groups_by_level = {level: [] for level in LEVELS}
     for name, value in scores.items():
         level = (LEVELS[3] if value <= 0 else LEVELS[0] if value == top
-                 else LEVELS[1] if value >= 0.3 * top else LEVELS[2])
+                 else LEVELS[1] if value >= 0.25 * top else LEVELS[2])
         groups_by_level[level].append(name)
     sentences = []
     for level, names in groups_by_level.items():

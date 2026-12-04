@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Diagnosis, HintSource, Knowledge, Quality, Submission, SubmissionReport, VERDICT_VI } from "../api";
 import { Md } from "../md";
+import { HintExplanation } from "./HintExplanation";
 
 export const loadingHint = "Mô hình gợi ý đang nạp (vài phút); tạm dùng trợ lý chung";
 
@@ -86,6 +87,7 @@ export function SubmissionFeedback({ submission }: { submission: Submission }) {
           fallback_reason: feedback.fallback_reason,
           latency_s: feedback.latency_s,
         }} />}
+        {submission.xai_enabled && <HintExplanation key={submission.id} id={feedback.explanation_id} />}
       </> : <p className="small muted" role="status">{feedback.report?.hint_unavailable || (feedback.status !== "none" && statusText[feedback.status])}</p>)}
     </section>}
     {learner && <section className="card" aria-label="Ước lượng trình độ" style={{ margin: "10px 0" }}>
@@ -183,7 +185,7 @@ function lineRanges(lines: number[]) {
   return ranges.map(({ start, end }) => start === end ? start : `${start}–${end}`).join(", ");
 }
 
-export function AssistantSubmissionReport({ report, at }: { report: SubmissionReport; at?: number }) {
+export function AssistantSubmissionReport({ report, at, xaiEnabled }: { report: SubmissionReport; at?: number; xaiEnabled?: boolean }) {
   const [hidden, setHidden] = useAutoHintVisibility();
   const time = at ? new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit" }).format(at * 1000) : "";
   const heading = ["Phản hồi lần nộp", time].filter(Boolean).join(" ");
@@ -245,7 +247,7 @@ export function AssistantSubmissionReport({ report, at }: { report: SubmissionRe
           <button className="btn ghost small" aria-expanded={!hidden} onClick={() => setHidden(!hidden)}>
             {hidden ? "Hiện gợi ý tự động" : "Ẩn gợi ý tự động"}
           </button>
-          {!hidden && (report.hint ? <Md text={report.hint} /> : <p>{report.hint_unavailable}</p>)}
+          {!hidden && (report.hint ? <><Md text={report.hint} />{xaiEnabled && <HintExplanation id={report.explanation_id} />}</> : <p>{report.hint_unavailable}</p>)}
         </div>}
         {report.wording?.next && <p className="small muted">{report.wording.next}</p>}
       </details>

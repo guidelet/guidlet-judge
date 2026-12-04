@@ -105,7 +105,7 @@ function HintModels() {
       Phản hồi tự động sau khi nộp bài
       {!feedback.env_enabled && <span className="small muted">Đã tắt qua cấu hình máy chủ</span>}
     </label>}
-    {Object.entries({ text_hint_routing: "Hỏi đáp dựa trên gợi ý M3", approach_hint: "Hướng giải cho người học", quality: "Ước lượng chất lượng code theo Barem v1.5" })
+    {Object.entries({ text_hint_routing: "Hỏi đáp dựa trên gợi ý M3", approach_hint: "Hướng giải cho người học", quality: "Ước lượng chất lượng code theo Barem v1.5", xai_explain: "Vì sao có gợi ý này?" })
       .map(([name, label]) => features[name] && <label key={name} className="hintopt">
         <input type="checkbox" checked={features[name].enabled} disabled={busy || !features[name].env_enabled}
           onChange={e => toggleFeature(name, e.target.checked)} />

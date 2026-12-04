@@ -121,6 +121,8 @@ def process(sid, stamp):
         return
     status = "ready" if text else "error" if meta.get("fallback_reason") == "m2_error" else "none"
     value = result(status, created_at=created_at, text=text, meta=meta)
+    if text and meta.get("explanation_id"):
+        value["explanation_id"] = meta["explanation_id"]
     value["report"] = report
     value["auto_processed"] = True
     if _complete(sid, stamp, value, assessment=assessment, diagnosis=diagnosis, saved=saved, sub=sub):

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import func
 from .config import STATIC_DIR, OLLAMA_URL, MODEL
-from . import db, judge, agent, build, home_agent, rag, limits, learner, hint, feedback, hint_routing, approach, scales
+from . import db, judge, agent, build, home_agent, rag, limits, learner, hint, feedback, hint_routing, approach, scales, xai
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 app = FastAPI(title="Guidelet OJ", docs_url=None, redoc_url=None, openapi_url=None)   # công khai: tắt trang tài liệu API
@@ -321,6 +321,8 @@ def submission(sid: str, u=Depends(current_user)):
                "learner": None, "learner_before": None, "feedback": x.feedback, "quality": x.quality, "diagnosis": scales.public_diagnosis(x.diagnosis),
                "knowledge": (x.feedback or {}).get("report", {}).get("knowledge")}
     if x.status == "done":
+        if x.feedback and x.feedback.get("hint") and xai.enabled():
+            out["xai_enabled"] = True
         try:
             out["learner"], out["learner_before"] = learner.level_summary(x.user_id, submitted_at=x.created_at)
         except Exception:
@@ -373,12 +375,19 @@ def _thread_messages(s, thread):
             report = (sub.feedback or {}).get("report")
             if report:
                 reports[sub.id] = {"at": sub.created_at,
-                                   "report": {**report, "hint": sub.feedback.get("hint"), "quality": sub.quality}}
+                                   "report": {**report, "hint": sub.feedback.get("hint"), "quality": sub.quality,
+                                              **({"explanation_id": sub.feedback["explanation_id"]}
+                                                 if sub.feedback.get("explanation_id") else {})}}
     messages = [
         {**entry, **reports[entry["submission_report"]]} if entry.get("submission_report") else entry
         for entry in thread.messages if not entry.get("submission_report") or entry["submission_report"] in reports
     ]
     return sorted(messages, key=lambda entry: entry.get("at") or 0)
+
+
+@app.get("/api/hints/{hint_id}/explanation")
+def hint_explanation(hint_id: str, u=Depends(current_user)):
+    return xai.explain(hint_id, u)
 
 
 @app.get("/api/hint-status")
@@ -392,7 +401,8 @@ def get_thread(slug: str, u=Depends(current_user)):
         p = _get_problem(s, slug, u); t = _thread(s, u, p)
         messages = _thread_messages(s, t)
     return {"messages": messages, "hint_level": t.hint_level, "cleared_at": t.cleared_at,
-            "m3_loading": p.owner_id != u.id and hint.loading()}
+            "m3_loading": p.owner_id != u.id and hint.loading(),
+            **({"xai_enabled": True} if xai.enabled() else {})}
 
 
 @app.delete("/api/problems/{slug}/assistant")

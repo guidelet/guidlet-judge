@@ -7,7 +7,7 @@ Model M2 chạy trên A6000 (vLLM + LoRA), gpu3 gọi qua đường hầm SSH 12
 import json, logging, os, threading, time, urllib.request
 from pathlib import Path
 from .config import OLLAMA_URL, MODEL
-from . import db, judge
+from . import db, judge, xai
 
 PROMPTS = Path(__file__).parent / "prompts" / "m2-pilot-v1"
 CTL = "http://127.0.0.1:8113"
@@ -118,8 +118,8 @@ def select(model, actor="?"):
     return status(refresh=True)
 
 
-def fill(name, **kw):
-    t = (PROMPTS / name).read_text(encoding="utf-8")
+def fill(name, *, template=None, **kw):
+    t = (PROMPTS / name).read_text(encoding="utf-8") if template is None else template
     for k, v in kw.items(): t = t.replace("{{" + k + "}}", v)
     return t
 
@@ -218,6 +218,13 @@ def evidence(user_id, p, code, language, *, submission=None):
 
 
 def generate(user, p, code, language, level, emit, *, submission=None):
+    if not xai.env_enabled():
+        return _generate(user, p, code, language, level, emit, submission=submission)
+    with xai.hint_in_progress():
+        return _generate(user, p, code, language, level, emit, submission=submission)
+
+
+def _generate(user, p, code, language, level, emit, *, submission=None):
     """Trả (hint_text, meta). level: 1..4."""
     choice = current()
     cfg = CHOICES.get(choice, {})
@@ -266,12 +273,17 @@ def generate(user, p, code, language, level, emit, *, submission=None):
                 rows.append(f"[Q{index}] {label} · {location}: {note}")
             hint_ev += "\n\n" + "\n".join(rows)
             meta.update(quality_context=True, quality_items=len(items))
-        h_txt = chat(cfg["url"], choice, [{"role": "system", "content": fill("hint_system.txt", language=lang)},
-                                  {"role": "user", "content": fill("hint_user.txt", problem_statement_including_constraints_and_samples=prob, numbered_student_code=numbered,
-                                                                   verdict_or_null=verdict or "null", evidence_or_null=hint_ev,
-                                                                   issue_id_and_relevant_region_without_a_repair=target,
-                                                                   validated_diagnostic_record=json.dumps(diag, ensure_ascii=False), level=lv)}],
-                     extra={"chat_template_kwargs": {"enable_thinking": False}})
+        fields = dict(problem_statement_including_constraints_and_samples=prob, numbered_student_code=numbered,
+                      verdict_or_null=verdict or "null", evidence_or_null=hint_ev,
+                      issue_id_and_relevant_region_without_a_repair=target,
+                      validated_diagnostic_record=json.dumps(diag, ensure_ascii=False), level=lv)
+        system = fill("hint_system.txt", language=lang)
+        template = (PROMPTS / "hint_user.txt").read_text(encoding="utf-8") if xai.enabled() else None
+        messages = [{"role": "system", "content": system},
+                    {"role": "user", "content": fill("hint_user.txt", template=template, **fields)
+                     if template is not None else fill("hint_user.txt", **fields)}]
+        h_txt = chat(cfg["url"], choice, messages,
+                     extra={"chat_template_kwargs": xai.TEMPLATE_OPTIONS})
         out = last_json(h_txt)
     except Exception as e:
         emit("tool", {"name": "hint_generate", "status": "finished", "summary": "Lỗi mô hình gợi ý"})
@@ -289,6 +301,11 @@ def generate(user, p, code, language, level, emit, *, submission=None):
     emit("tool", {"name": "hint_generate", "status": "finished", "summary": f"{cfg['label']} · {meta['latency_s']} s"})
     if out.get("status") == "ok" and isinstance(out.get("hint"), str) and out["hint"].strip():
         meta["served_by"] = f"m2:{choice}"
+        if template is not None:
+            meta["explanation_id"] = f"{time.strftime('%Y-%m-%d')}.{db.nid('trj')}"
+            if user.consent_training:
+                meta["_xai"] = {"model": choice, "system": system, "template": template,
+                                "fields": fields, "target": out["hint"]}
         return out["hint"], meta
     if out.get("status") == "insufficient_evidence":
         meta.update(served_by=f"m2:{choice}", fallback_reason="insufficient_evidence_shown")
@@ -299,7 +316,8 @@ def generate(user, p, code, language, level, emit, *, submission=None):
 
 def source(meta):
     served_by = meta["served_by"]
-    return {**({"approach_stage": meta["approach_stage"]} if "approach_stage" in meta else {}),
+    return {**({"explanation_id": meta["explanation_id"]} if meta.get("explanation_id") else {}),
+            **({"approach_stage": meta["approach_stage"]} if "approach_stage" in meta else {}),
             "served_by": served_by, "label": "M3 và trợ lý chung" if served_by == "m2+agent" else
             CHOICES.get(served_by.removeprefix("m2:"), {}).get("label", "Trợ lý chung"),
             "latency_s": meta["latency_s"], "fallback_reason": meta["fallback_reason"]}
@@ -337,17 +355,22 @@ def answer(user, problem, code, language, level, mode, emit, fallback, *, submis
 def trajectory(user, problem, mode, level, meta, text, *, submission=None, kind=None, exclude_from_ope=False):
     from . import agent
     auto = submission is not None
-    record = {"schema": "traj/v1", "id": db.nid("trj"), "source": "prod", "created_at": time.time(),
+    snapshot = meta.pop("_xai", None)
+    explanation_id = meta.get("explanation_id")
+    day, record_id = explanation_id.split(".") if explanation_id else (time.strftime("%Y-%m-%d"), db.nid("trj"))
+    record = {"schema": "traj/v1", "id": record_id, "source": "prod", "created_at": time.time(),
                   "task": {"kind": kind or ("hint_m2_auto" if auto else "hint_m2"), "problem": problem.slug, "mode": mode, "hint_level": level},
                   "request_origin": "system_auto_after_submit" if auto else "student_requested",
                   "user": {"anon_id": user.anon_id, "consent_training": user.consent_training},
                   "meta": meta, "final": {"text": text}}
+    if snapshot and user.consent_training:
+        record["xai"] = snapshot
     if auto or exclude_from_ope:
         record["exclude_from_ope"] = True
     if auto:
         record["submission_id"] = submission.id
     try:
-        with open(agent.TRAJ / time.strftime("%Y-%m-%d.jsonl"), "a", encoding="utf-8") as f:
+        with open(agent.TRAJ / f"{day}.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError:
         logging.getLogger(__name__).exception("hint trajectory")

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import func
 from .config import STATIC_DIR, OLLAMA_URL, MODEL
-from . import db, judge, agent, build, home_agent, rag, limits, learner, hint, feedback, hint_routing, approach, scales
+from . import db, judge, agent, build, home_agent, rag, limits, learner, hint, feedback, hint_routing, approach, scales, xai
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 app = FastAPI(title="Guidelet OJ", docs_url=None, redoc_url=None, openapi_url=None)   # công khai: tắt trang tài liệu API
@@ -77,7 +77,8 @@ def _login(resp, uid, request=None):
 
 
 def _me(u): return {"id": u.id, "username": u.username, "display_name": u.display_name or u.username, "consent_training": u.consent_training,
-                    "role": u.role, "must_change_password": u.must_change_password}
+                    "role": u.role, "must_change_password": u.must_change_password, "avatar": u.avatar, "bio": u.bio or "",
+                    "name_next_change_at": (u.name_changed_at or 0) + 7 * 86400 if u.name_changed_at else 0}
 
 
 @app.post("/api/auth/register")
@@ -89,7 +90,10 @@ def register(c: Cred, resp: Response, request: Request):
     with db.SessionLocal() as s:
         if s.query(db.User).filter(func.lower(db.User.username) == c.username.lower()).first():
             raise HTTPException(409, "Tên đăng nhập đã có người dùng")
-        u = db.User(username=c.username, display_name=c.display_name or c.username, password_hash=_hash(c.password),
+        from .profile import clean_name, check_name
+        dn = clean_name(c.display_name) or c.username
+        if dn != c.username: check_name(dn, "USER")
+        u = db.User(username=c.username, display_name=dn, password_hash=_hash(c.password),
                     consent_training=c.consent_training)
         s.add(u); s.commit(); _login(resp, u.id, request); return _me(u)
 
@@ -137,7 +141,7 @@ class Prefs(BaseModel):
 def update_me(r: Prefs, u=Depends(current_user)):
     with db.SessionLocal() as s:
         x = s.get(db.User, u.id)
-        if r.display_name: x.display_name = r.display_name
+        if r.display_name: raise HTTPException(422, "Đổi tên hiển thị ở trang Tài khoản (PUT /api/me/profile)")
         if r.consent_training is not None: x.consent_training = r.consent_training
         s.commit(); return _me(x)
 
@@ -199,8 +203,30 @@ def problems(u=Depends(opt_user)):
 
 def _get_problem(s, slug, u):
     p = s.query(db.Problem).filter_by(slug=slug).first()
-    if not p or (p.visibility != "public" and not (u and (u.role == "ADMIN" or (p.visibility == "private" and p.owner_id == u.id)))): raise HTTPException(404, "Không tìm thấy đề")
+    if not p or (p.visibility != "public" and not (u and (u.role == "ADMIN" or (p.visibility == "private" and p.owner_id == u.id))) and not _in_started_contest(s, p)):
+        raise HTTPException(404, "Không tìm thấy đề")
     return p
+
+
+def _in_running_contest(s, p, u):
+    now_ = time.time()
+    return s.query(db.ContestProblem).join(db.Contest, db.Contest.id == db.ContestProblem.contest_id).join(
+        db.ContestParticipant, (db.ContestParticipant.contest_id == db.Contest.id) & (db.ContestParticipant.user_id == u.id)).filter(
+        db.ContestProblem.problem_id == p.id, db.Contest.start_at <= now_, db.Contest.end_at > now_).first() is not None
+
+
+def _in_started_contest(s, p):
+    """Đề ẩn dùng cho cuộc thi: ai cũng xem được sau khi cuộc thi công khai chứa nó đã bắt đầu."""
+    return s.query(db.ContestProblem).join(db.Contest, db.Contest.id == db.ContestProblem.contest_id).filter(
+        db.ContestProblem.problem_id == p.id, db.Contest.is_public == True, db.Contest.start_at <= time.time()).first() is not None  # noqa: E712
+
+
+@app.get("/api/problems/{slug}/build-progress")
+def build_progress(slug: str, u=Depends(opt_user)):
+    from . import progress
+    with db.SessionLocal() as s:
+        p = _get_problem(s, slug, u); st = p.status
+    return progress.progress(slug, st)
 
 
 @app.get("/api/problems/{slug}")
@@ -321,6 +347,8 @@ def submission(sid: str, u=Depends(current_user)):
                "learner": None, "learner_before": None, "feedback": x.feedback, "quality": x.quality, "diagnosis": scales.public_diagnosis(x.diagnosis),
                "knowledge": (x.feedback or {}).get("report", {}).get("knowledge")}
     if x.status == "done":
+        if x.feedback and x.feedback.get("hint") and xai.enabled():
+            out["xai_enabled"] = True
         try:
             out["learner"], out["learner_before"] = learner.level_summary(x.user_id, submitted_at=x.created_at)
         except Exception:
@@ -373,12 +401,19 @@ def _thread_messages(s, thread):
             report = (sub.feedback or {}).get("report")
             if report:
                 reports[sub.id] = {"at": sub.created_at,
-                                   "report": {**report, "hint": sub.feedback.get("hint"), "quality": sub.quality}}
+                                   "report": {**report, "hint": sub.feedback.get("hint"), "quality": sub.quality,
+                                              **({"explanation_id": sub.feedback["explanation_id"]}
+                                                 if sub.feedback.get("explanation_id") else {})}}
     messages = [
         {**entry, **reports[entry["submission_report"]]} if entry.get("submission_report") else entry
         for entry in thread.messages if not entry.get("submission_report") or entry["submission_report"] in reports
     ]
     return sorted(messages, key=lambda entry: entry.get("at") or 0)
+
+
+@app.get("/api/hints/{hint_id}/explanation")
+def hint_explanation(hint_id: str, u=Depends(current_user)):
+    return xai.explain(hint_id, u)
 
 
 @app.get("/api/hint-status")
@@ -392,7 +427,8 @@ def get_thread(slug: str, u=Depends(current_user)):
         p = _get_problem(s, slug, u); t = _thread(s, u, p)
         messages = _thread_messages(s, t)
     return {"messages": messages, "hint_level": t.hint_level, "cleared_at": t.cleared_at,
-            "m3_loading": p.owner_id != u.id and hint.loading()}
+            "m3_loading": p.owner_id != u.id and hint.loading(),
+            **({"xai_enabled": True} if xai.enabled() else {})}
 
 
 @app.delete("/api/problems/{slug}/assistant")
@@ -409,7 +445,10 @@ def clear_thread(slug: str, u=Depends(current_user)):
 def chat(slug: str, r: ChatReq, u=Depends(current_user)):
     limits.hit("chat", u.id)
     with db.SessionLocal() as s:
-        p = _get_problem(s, slug, u); t = _thread(s, u, p)
+        p = _get_problem(s, slug, u)
+        if u.role != "ADMIN" and _in_running_contest(s, p, u):
+            raise HTTPException(403, "Trợ lý AI tạm tắt với đề này vì bạn đang tham gia một cuộc thi chứa nó.")
+        t = _thread(s, u, p)
         mode = "tac_gia" if p.owner_id == u.id else r.mode
         level = max(t.hint_level, r.hint_level)
         if r.hint_level > t.hint_level:
@@ -723,6 +762,10 @@ def my_problems(u=Depends(current_user)):
 
 from .admin import router as _admin_router  # noqa: E402  (đặt trước route SPA)
 app.include_router(_admin_router)
+from .contests import router as _contest_router  # noqa: E402
+app.include_router(_contest_router)
+from .profile import router as _profile_router  # noqa: E402
+app.include_router(_profile_router)
 
 
 # ---------- giao diện tĩnh (SPA) ----------

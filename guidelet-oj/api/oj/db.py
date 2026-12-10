@@ -29,6 +29,9 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     consent_training: Mapped[bool] = mapped_column(Boolean, default=False)
     anon_id: Mapped[str] = mapped_column(String(32), default=lambda: "u_" + secrets.token_hex(8))
+    avatar: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    bio: Mapped[str] = mapped_column(Text, default="")
+    name_changed_at: Mapped[float] = mapped_column(Float, default=0)
     created_at: Mapped[float] = mapped_column(Float, default=now)
 
 
@@ -97,6 +100,7 @@ class Submission(Base):
     diagnosis: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     quality: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     feedback: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    contest_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
 
 
 class Layout(Base):
@@ -140,6 +144,38 @@ def set_setting(key, value):
         s.commit()
 
 
+class Contest(Base):
+    __tablename__ = "contests"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: nid("cst"))
+    key: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    start_at: Mapped[float] = mapped_column(Float)
+    end_at: Mapped[float] = mapped_column(Float)
+    format: Mapped[str] = mapped_column(String(8), default="icpc")          # icpc | ioi
+    is_public: Mapped[bool] = mapped_column(Boolean, default=True)
+    rated: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[float] = mapped_column(Float, default=now)
+
+
+class ContestProblem(Base):
+    __tablename__ = "contest_problems"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    contest_id: Mapped[str] = mapped_column(ForeignKey("contests.id", ondelete="CASCADE"), index=True)
+    problem_id: Mapped[str] = mapped_column(ForeignKey("problems.id"))
+    ordinal: Mapped[int] = mapped_column(Integer, default=0)
+    points: Mapped[int] = mapped_column(Integer, default=100)
+
+
+class ContestParticipant(Base):
+    __tablename__ = "contest_participants"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    contest_id: Mapped[str] = mapped_column(ForeignKey("contests.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    joined_at: Mapped[float] = mapped_column(Float, default=now)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -152,9 +188,10 @@ class AuditLog(Base):
 
 
 # cột thêm sau lần tạo bảng đầu tiên (SQLite không tự thêm cột)
-_ADDED = {"users": [("active", "BOOLEAN NOT NULL DEFAULT 1"), ("must_change_password", "BOOLEAN NOT NULL DEFAULT 0")],
+_ADDED = {"users": [("active", "BOOLEAN NOT NULL DEFAULT 1"), ("must_change_password", "BOOLEAN NOT NULL DEFAULT 0"),
+                    ("avatar", "VARCHAR(80)"), ("bio", "TEXT NOT NULL DEFAULT ''"), ("name_changed_at", "FLOAT NOT NULL DEFAULT 0")],
           "problems": [("approach_profile", "JSON")],
-          "submissions": [("feedback", "JSON"), ("quality", "JSON"), ("diagnosis", "JSON")],
+          "submissions": [("feedback", "JSON"), ("quality", "JSON"), ("diagnosis", "JSON"), ("contest_id", "VARCHAR(32)")],
           "threads": [("title", "VARCHAR(120) NOT NULL DEFAULT ''"), ("draft", "JSON"), ("last_hint", "JSON"),
                       ("cleared_at", "FLOAT NOT NULL DEFAULT 0")]}
 

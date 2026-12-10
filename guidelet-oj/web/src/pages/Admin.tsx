@@ -6,8 +6,10 @@ import { Md } from "../md";
 import { useApp } from "../App";
 import { HintCredit, hintLabels, hintReasons, loadingHint } from "../components/SubmissionFeedback";
 import { Empty, Loading } from "../components/Brand";
+import { useList, ListSearch, ListPager } from "../components/List";
 
-const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+import { isDark } from "../theme";
+const dark = isDark;
 const when = (t?: number | null) => t ? new Date(t * 1000).toLocaleString("vi-VN") : "—";
 
 export default function Admin() {
@@ -19,7 +21,7 @@ export default function Admin() {
       <div className="adminhead"><h1>Quản trị</h1>
         <nav className="subnav">
           <NavLink to="/quan-tri" end>Tổng quan</NavLink><NavLink to="/quan-tri/nguoi-dung">Người dùng</NavLink>
-          <NavLink to="/quan-tri/de">Đề</NavLink><NavLink to="/quan-tri/bai-nop">Bài nộp</NavLink>
+          <NavLink to="/quan-tri/de">Đề</NavLink><NavLink to="/quan-tri/cuoc-thi">Cuộc thi</NavLink><NavLink to="/quan-tri/bai-nop">Bài nộp</NavLink>
           <NavLink to="/quan-tri/tro-ly">Trợ lý</NavLink><NavLink to="/quan-tri/nhat-ky">Nhật ký</NavLink>
         </nav></div>
       <Routes>
@@ -28,6 +30,8 @@ export default function Admin() {
         <Route path="de" element={<Problems />} />
         <Route path="de/:slug" element={<ProblemEdit />} />
         <Route path="bai-nop" element={<Subs />} />
+        <Route path="cuoc-thi" element={<AdminContests />} />
+        <Route path="cuoc-thi/:key" element={<ContestEdit />} />
         <Route path="bai-nop/:id" element={<SubDetail />} />
         <Route path="tro-ly" element={<Assistant />} />
         <Route path="nhat-ky" element={<Audit />} />
@@ -105,7 +109,7 @@ function HintModels() {
       Phản hồi tự động sau khi nộp bài
       {!feedback.env_enabled && <span className="small muted">Đã tắt qua cấu hình máy chủ</span>}
     </label>}
-    {Object.entries({ text_hint_routing: "Hỏi đáp dựa trên gợi ý M3", approach_hint: "Hướng giải cho người học", quality: "Ước lượng chất lượng code theo Barem v1.5" })
+    {Object.entries({ text_hint_routing: "Hỏi đáp dựa trên gợi ý M3", approach_hint: "Hướng giải cho người học", quality: "Ước lượng chất lượng code theo Barem v1.5", xai_explain: "Vì sao có gợi ý này?" })
       .map(([name, label]) => features[name] && <label key={name} className="hintopt">
         <input type="checkbox" checked={features[name].enabled} disabled={busy || !features[name].env_enabled}
           onChange={e => toggleFeature(name, e.target.checked)} />
@@ -157,13 +161,15 @@ function Users() {
   const { d, load } = useLoad<any[]>("/api/admin/users");
   const [msg, setMsg] = useState<{ user: string; pw?: string; err?: string } | null>(null);
   const patch = (id: string, body: any) => api(`/api/admin/users/${id}`, { method: "PATCH", json: body }).then(load).catch(e => setMsg({ user: "", err: e.message }));
+  const l = useList(d, (u: any) => `${u.username} ${u.display_name} ${u.role} ${u.level_name || ""} ${u.active ? "hoạt động" : "bị khoá"}`, { key: "ausers" });
   const reset = async (u: any) => { try { const r = await api(`/api/admin/users/${u.id}/reset-password`, { method: "POST" }); setMsg({ user: u.username, pw: r.temporary_password }); load(); } catch (e: any) { setMsg({ user: "", err: e.message }); } };
   if (!d) return <Loading />;
   return (<>
     {msg?.err && <p className="err">{msg.err}</p>}
     {msg?.pw && <div className="banner">Mật khẩu tạm của <b>{msg.user}</b>: <code>{msg.pw}</code>. Chỉ hiện một lần; gửi riêng cho người dùng. Họ phải đổi mật khẩu khi đăng nhập. <button className="lnk" onClick={() => setMsg(null)}>Đóng</button></div>}
+    <ListSearch l={l} placeholder="Tìm tài khoản, tên, vai trò…" />
     <div className="tbl"><table className="t"><thead><tr><th>Tài khoản</th><th>Cấp độ</th><th>Vai trò</th><th>Trạng thái</th><th>Đã giải</th><th>Bài nộp</th><th>Nộp gần nhất</th><th>Dữ liệu huấn luyện</th><th></th></tr></thead><tbody>
-      {d.map(u => <tr key={u.id}><td><b>{u.username}</b><div className="small muted">{u.display_name} · tạo {ago(u.created_at)}</div></td>
+      {l.shown.map((u: any) => <tr key={u.id}><td><b>{u.username}</b><div className="small muted">{u.display_name} · tạo {ago(u.created_at)}</div></td>
         <td style={{ whiteSpace: "nowrap" }}>{u.level_obs >= 5 ? <><b>{u.level}</b> <span className="small">{u.level_name}</span><div className="small muted">θ {u.theta} ± {u.theta_sd}</div></> : <span className="small muted">Chưa xếp cấp</span>}<div className="small muted">{u.level_obs} lượt nộp</div></td>
         <td><select value={u.role} disabled={u.id === me?.id} onChange={e => patch(u.id, { role: e.target.value })} aria-label="Vai trò"><option>USER</option><option>ADMIN</option></select></td>
         <td>{u.active ? <span className="v AC">hoạt động</span> : <span className="v WA">bị khoá</span>}{u.must_change_password && <div className="small muted">chờ đổi mật khẩu</div>}</td>
@@ -171,27 +177,28 @@ function Users() {
         <td className="small">{u.consent_training ? "đồng ý" : "không"}</td>
         <td style={{ whiteSpace: "nowrap" }}>{u.id !== me?.id && <><button className="btn small" onClick={() => patch(u.id, { active: !u.active })}>{u.active ? "Khoá" : "Mở khoá"}</button>{" "}
           <button className="btn small" onClick={() => reset(u)}>Đặt lại mật khẩu</button></>}
-          {" "}<Link className="small" to={`/quan-tri/bai-nop?user=${u.username}`}>bài nộp</Link></td></tr>)}
-    </tbody></table></div></>);
+          {" "}<Link className="small" to={`/quan-tri/bai-nop?user=${u.username}`}>bài nộp</Link> · <Link className="small" to={`/u/${u.username}`}>hồ sơ</Link></td></tr>)}
+    </tbody></table></div><ListPager l={l} /></>);
 }
 
 function Problems() {
   const { d } = useLoad<any[]>("/api/admin/problems"); const nav = useNavigate();
   const [q, setQ] = useState(""); const [vis, setVis] = useState("all");
-  if (!d) return <Loading />;
-  const rows = d.filter(p => (vis === "all" || p.visibility === vis || (vis === "issue" && (!p.has_reference || !p.translated || p.status !== "ready"))) &&
+  const rows = (d || []).filter(p => (vis === "all" || p.visibility === vis || (vis === "issue" && (!p.has_reference || !p.translated || p.status !== "ready"))) &&
     (!q || (p.slug + p.title + (p.owner || "")).toLowerCase().includes(q.toLowerCase())));
+  const l = useList(rows, () => "", { key: "aprobs" });
+  if (!d) return <Loading />;
   return (<>
     <div className="toolbar"><input className="search" style={{ maxWidth: 320 }} placeholder="Tìm mã, tên, người tạo…" value={q} onChange={e => setQ(e.target.value)} aria-label="Tìm đề" />
       <div className="seg" style={{ width: 460 }}>{[["all", "Tất cả"], ["public", "Công khai"], ["private", "Riêng tư"], ["hidden", "Đã ẩn"], ["issue", "Cần xem"]].map(([k, l]) =>
         <button key={k} className={vis === k ? "on" : ""} onClick={() => setVis(k)}>{l}</button>)}</div><span className="muted small">{rows.length} đề</span></div>
     <div className="tbl"><table className="t"><thead><tr><th>Mã</th><th>Tên</th><th>Độ khó</th><th>Hiển thị</th><th>Trạng thái</th><th>Test</th><th>Nộp / AC</th><th>Người tạo</th></tr></thead><tbody>
-      {rows.map(p => <tr key={p.slug} className="click" onClick={() => nav(`/quan-tri/de/${p.slug}`)}>
+      {l.shown.map(p => <tr key={p.slug} className="click" onClick={() => nav(`/quan-tri/de/${p.slug}`)}>
         <td className="mono small">{p.slug}</td><td>{p.title}{!p.translated && <span className="tagchip"> · chưa dịch</span>}</td>
         <td><span className={"df " + diffClass(p.rating)}>{p.rating || "?"}</span></td><td className="small">{{ public: "công khai", private: "riêng tư", hidden: "đã ẩn" }[p.visibility as string]}</td>
         <td className="small">{p.status === "ready" ? <span className="v AC">sẵn sàng</span> : p.status === "building" ? <span className="v TLE">đang dựng</span> : <span className="v">nháp</span>}{!p.has_reference && <div className="small muted">chưa có lời giải</div>}</td>
         <td className="n">{p.n_tests}</td><td className="n">{p.submissions} / {p.ac}</td><td className="small">{p.owner || "kho"}</td></tr>)}
-    </tbody></table></div></>);
+    </tbody></table></div><ListPager l={l} /></>);
 }
 
 function ProblemEdit() {
@@ -200,6 +207,7 @@ function ProblemEdit() {
   const [tab, setTab] = useState<"info" | "vi" | "en" | "tests" | "ref">("info");
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(""); const [view, setView] = useState<any>(null);
   const [newIn, setNewIn] = useState(""); const [newOut, setNewOut] = useState("");
+  const lt = useList(d?.tests, (x: any) => `${x.ordinal} ${x.input_head} ${x.output_head}`, { key: "atests" });
   if (!d) return <Loading />;
   const set = (k: string, v: any) => setD({ ...d, [k]: v });
   const setSt = (lang: string, k: string, v: string) => setD({ ...d, statement: { ...d.statement, [lang]: { ...(d.statement[lang] || {}), [k]: v } } });
@@ -240,11 +248,12 @@ function ProblemEdit() {
           <div className="field" style={{ flex: 1 }}><label>ra</label><textarea className="mono" value={s.output} onChange={e => { const x = [...d.samples]; x[i] = { ...s, output: e.target.value }; set("samples", x); }} /></div></div>)}</div>
       <div className="card preview"><div className="ck">Xem trước</div><Md text={(d.statement[tab] || {}).legend || ""} /><div className="sh">Dữ liệu vào</div><Md text={(d.statement[tab] || {}).input || ""} /><div className="sh">Kết quả</div><Md text={(d.statement[tab] || {}).output || ""} /></div></div>}
     {tab === "tests" && <div className="split2">
+      <div style={{ minWidth: 0 }}><ListSearch l={lt} placeholder="Tìm số test, nội dung…" />
       <div className="tbl"><table className="t"><thead><tr><th>#</th><th>Input</th><th>Output</th><th></th></tr></thead><tbody>
-        {d.tests.map((t: any) => <tr key={t.ordinal}><td className="n">{t.ordinal}</td><td><code className="clip">{t.input_head}</code><div className="small muted">{(t.input_size / 1024).toFixed(1)} KB</div></td>
+        {lt.shown.map((t: any) => <tr key={t.ordinal}><td className="n">{t.ordinal}</td><td><code className="clip">{t.input_head}</code><div className="small muted">{(t.input_size / 1024).toFixed(1)} KB</div></td>
           <td><code className="clip">{t.output_head}</code></td>
           <td style={{ whiteSpace: "nowrap" }}><button className="lnk" onClick={() => api(`/api/admin/problems/${slug}/tests/${t.ordinal}`).then(setView)}>Xem</button>{" · "}
-            <button className="lnk" onClick={() => act("dt", async () => { await api(`/api/admin/problems/${slug}/tests/${t.ordinal}`, { method: "DELETE" }); return `Đã xoá test ${t.ordinal} (bản sao ở data/aside)`; })}>Xoá</button></td></tr>)}</tbody></table></div>
+            <button className="lnk" onClick={() => act("dt", async () => { await api(`/api/admin/problems/${slug}/tests/${t.ordinal}`, { method: "DELETE" }); return `Đã xoá test ${t.ordinal} (bản sao ở data/aside)`; })}>Xoá</button></td></tr>)}</tbody></table></div><ListPager l={lt} /></div>
       <div className="side">
         {view && <div className="card"><div className="ck">Test {view.ordinal}{view.truncated ? " (đã cắt bớt)" : ""}</div><div className="small muted">Input</div><pre className="out">{view.input}</pre><div className="small muted">Output</div><pre className="out">{view.output}</pre></div>}
         <div className="card"><div className="ck">Thêm test</div>
@@ -262,16 +271,18 @@ function Subs() {
   const [f, setF] = useState({ user: params.get("user") || "", problem: params.get("problem") || "", verdict: "" });
   const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v) as any).toString();
   const { d } = useLoad<any[]>(`/api/admin/submissions?${qs}`, []); const nav = useNavigate();
+  const l = useList(d, (s: any) => `${s.user} ${s.problem_slug} ${s.problem_title} ${s.verdict || s.status} ${s.language}`, { key: "asubs" });
   return (<>
     <div className="toolbar">
       <input className="search" style={{ maxWidth: 180 }} placeholder="Người nộp" value={f.user} onChange={e => setF({ ...f, user: e.target.value })} aria-label="Người nộp" />
       <input className="search" style={{ maxWidth: 180 }} placeholder="Mã đề" value={f.problem} onChange={e => setF({ ...f, problem: e.target.value })} aria-label="Mã đề" />
       <select value={f.verdict} onChange={e => setF({ ...f, verdict: e.target.value })} aria-label="Kết quả"><option value="">Mọi kết quả</option>{["AC", "WA", "TLE", "MLE", "RE", "CE", "IE"].map(v => <option key={v}>{v}</option>)}</select></div>
     {!d ? <Loading /> : !d.length ? <Empty title="Không có bài nộp khớp bộ lọc" /> :
+    <><ListSearch l={l} placeholder="Lọc nhanh trong kết quả…" />
     <div className="tbl"><table className="t"><thead><tr><th>Lúc</th><th>Người nộp</th><th>Đề</th><th>Ngôn ngữ</th><th>Kết quả</th><th>Thời gian</th></tr></thead><tbody>
-      {d.map(s => <tr key={s.id} className="click" onClick={() => nav(`/quan-tri/bai-nop/${s.id}`)}><td className="small muted">{ago(s.created_at)}</td><td>{s.user}</td>
+      {l.shown.map((s: any) => <tr key={s.id} className="click" onClick={() => nav(`/quan-tri/bai-nop/${s.id}`)}><td className="small muted">{ago(s.created_at)}</td><td>{s.user}</td>
         <td>{s.problem_slug} · {s.problem_title}</td><td className="small">{LANGS[s.language]?.label}</td>
-        <td><span className={"v " + (s.verdict || "")}>{s.verdict || s.status}</span> <span className="small muted">{s.passed}/{s.total}</span></td><td className="n small">{s.max_ms} ms</td></tr>)}</tbody></table></div>}</>);
+        <td><span className={"v " + (s.verdict || "")}>{s.verdict || s.status}</span> <span className="small muted">{s.passed}/{s.total}</span></td><td className="n small">{s.max_ms} ms</td></tr>)}</tbody></table></div><ListPager l={l} /></>}</>);
 }
 
 function SubDetail() {
@@ -294,30 +305,103 @@ function Assistant() {
   const [day, setDay] = useState(""); const [blocked, setBlocked] = useState(false);
   const tj = useLoad<any>(`/api/admin/trajectories?${day ? `day=${day}&` : ""}blocked=${blocked}`, []);
   const [open, setOpen] = useState<any>(null);
+  const lt = useList(th.d, (t: any) => `${t.user} ${t.problem || ""} ${t.title} ${t.last || ""}`, { key: "athreads" });
+  const lj = useList(tj.d?.items, (t: any) => `${t.problem} ${t.mode} ${t.tools.join(" ")} ${t.answer}`, { key: "atraj" });
   return (<>
     <div className="toolbar"><div className="seg" style={{ width: 300 }}><button className={tab === "threads" ? "on" : ""} onClick={() => setTab("threads")}>Hội thoại</button><button className={tab === "traj" ? "on" : ""} onClick={() => setTab("traj")}>Trajectory</button></div>
       {tab === "traj" && tj.d && <><select value={tj.d.day} onChange={e => setDay(e.target.value)} aria-label="Ngày">{tj.d.days.map((x: string) => <option key={x}>{x}</option>)}</select>
         <label className="small"><input type="checkbox" checked={blocked} onChange={e => setBlocked(e.target.checked)} /> chỉ lượt bị guard chặn</label></>}</div>
     {tab === "threads" && (!th.d ? <Loading /> : !th.d.length ? <Empty title="Chưa có hội thoại" /> : <div className="split2 admsplit">
+      <div style={{ minWidth: 0 }}><ListSearch l={lt} placeholder="Tìm người dùng, đề, nội dung…" />
       <div className="tbl"><table className="t"><thead><tr><th>Người dùng</th><th>Đề</th><th>Tin</th><th>Gợi ý</th><th>Cập nhật</th></tr></thead><tbody>
-        {th.d.map(t => <tr key={t.id} className={"click " + (open?.id === t.id ? "sel" : "")} onClick={() => api(`/api/admin/threads/${t.id}`).then(setOpen)}><td>{t.user}</td>
+        {lt.shown.map((t: any) => <tr key={t.id} className={"click " + (open?.id === t.id ? "sel" : "")} onClick={() => api(`/api/admin/threads/${t.id}`).then(setOpen)}><td>{t.user}</td>
           <td>{t.kind === "home" ? <span className="tagchip">Guidelet AI</span> : <span className="mono small">{t.problem}</span>} {t.title}<div className="small muted">{t.last}</div></td>
-          <td className="n">{t.messages}</td><td className="n">{t.hint_level}</td><td className="small muted">{ago(t.updated_at)}</td></tr>)}</tbody></table></div>
+          <td className="n">{t.messages}</td><td className="n">{t.hint_level}</td><td className="small muted">{ago(t.updated_at)}</td></tr>)}</tbody></table></div><ListPager l={lt} /></div>
       <div>{open ? <div className="chat">{open.messages.map((m: any, i: number) => m.role === "user" ? <div key={i} className="msg user">{m.content}</div> :
         <div key={i}>{!!m.tools?.length && <div className="tools">{m.tools.map((t: any, j: number) => <div key={j}><span className="ok">✓</span>{t.name} · {t.summary}</div>)}</div>}<div className="msg assistant"><Md text={m.content} /></div></div>)}</div>
         : <Empty title="Chọn một hội thoại để xem" />}</div></div>)}
     {tab === "traj" && (!tj.d ? <Loading /> : !tj.d.items.length ? <Empty title="Không có trajectory" /> :
+      <><ListSearch l={lj} placeholder="Tìm đề, tool, câu trả lời…" />
       <div className="tbl"><table className="t"><thead><tr><th>Lúc</th><th>Đề</th><th>Chế độ</th><th>Bước</th><th>Tool</th><th>Thời gian</th><th>Guard</th><th>Câu trả lời</th></tr></thead><tbody>
-        {tj.d.items.map((t: any) => <tr key={t.id}><td className="small muted">{when(t.at)}</td><td>{t.problem}</td><td className="small">{t.mode}</td><td className="n">{t.steps}</td>
+        {lj.shown.map((t: any) => <tr key={t.id}><td className="small muted">{when(t.at)}</td><td>{t.problem}</td><td className="small">{t.mode}</td><td className="n">{t.steps}</td>
           <td className="small">{t.tools.join(", ") || "—"}</td><td className="n small">{(t.wall_ms / 1000).toFixed(1)} s</td><td>{t.blocked ? <span className="v WA">chặn</span> : ""}</td>
-          <td className="small" style={{ maxWidth: 360 }}>{t.answer}{!t.consent && <div className="muted">· không dùng để huấn luyện</div>}</td></tr>)}</tbody></table></div>)}
+          <td className="small" style={{ maxWidth: 360 }}>{t.answer}{!t.consent && <div className="muted">· không dùng để huấn luyện</div>}</td></tr>)}</tbody></table></div><ListPager l={lj} /></>)}
   </>);
 }
 
 function Audit() {
   const { d } = useLoad<any[]>("/api/admin/audit");
+  const l = useList(d, (a: any) => `${a.actor} ${a.action} ${a.target} ${JSON.stringify(a.detail || {})}`, { key: "audit" });
   if (!d) return <Loading />;
   if (!d.length) return <Empty title="Chưa có thao tác quản trị nào" />;
-  return <div className="tbl"><table className="t"><thead><tr><th>Lúc</th><th>Người làm</th><th>Thao tác</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead><tbody>
-    {d.map((a, i) => <tr key={i}><td className="small muted">{when(a.at)}</td><td>{a.actor}</td><td className="mono small">{a.action}</td><td>{a.target}</td><td className="small mono">{Object.keys(a.detail || {}).length ? JSON.stringify(a.detail) : ""}</td></tr>)}</tbody></table></div>;
+  return <><ListSearch l={l} placeholder="Tìm người làm, thao tác, đối tượng…" /><div className="tbl"><table className="t"><thead><tr><th>Lúc</th><th>Người làm</th><th>Thao tác</th><th>Đối tượng</th><th>Chi tiết</th></tr></thead><tbody>
+    {l.shown.map((a: any, i: number) => <tr key={i}><td className="small muted">{when(a.at)}</td><td>{a.actor}</td><td className="mono small">{a.action}</td><td>{a.target}</td><td className="small mono">{Object.keys(a.detail || {}).length ? JSON.stringify(a.detail) : ""}</td></tr>)}</tbody></table></div><ListPager l={l} /></>;
+}
+
+const toLocal = (s: number) => { const d = new Date(s * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+const fromLocal = (v: string) => new Date(v).getTime() / 1000;
+
+function AdminContests() {
+  const { d } = useLoad<any[]>("/api/contests"); const nav = useNavigate();
+  const l = useList(d, (c: any) => `${c.key} ${c.name} ${c.phase}`, { key: "acontests" });
+  if (!d) return <Loading />;
+  return (<>
+    <ListSearch l={l} placeholder="Tìm mã, tên cuộc thi…"><Link className="btn primary" to="/quan-tri/cuoc-thi/moi">＋ Tạo cuộc thi</Link></ListSearch>
+    {!d.length ? <Empty title="Chưa có cuộc thi" /> : <>
+    <div className="tbl"><table className="t"><thead><tr><th>Mã</th><th>Tên</th><th>Bắt đầu</th><th>Kết thúc</th><th>Thể thức</th><th>Hiển thị</th><th>Người đăng ký</th><th>Trạng thái</th></tr></thead><tbody>
+      {l.shown.map((c: any) => <tr key={c.key} className="click" onClick={() => nav(`/quan-tri/cuoc-thi/${c.key}`)}>
+        <td className="mono small">{c.key}</td><td>{c.name}</td><td className="small">{when(c.start_at)}</td><td className="small">{when(c.end_at)}</td>
+        <td className="small">{c.format.toUpperCase()}</td><td className="small">{c.is_public ? "công khai" : "riêng tư"}</td><td className="n">{c.participants}</td>
+        <td><span className={"phase " + c.phase}>{{ upcoming: "Sắp diễn ra", running: "Đang diễn ra", ended: "Đã kết thúc" }[c.phase as string]}</span></td></tr>)}
+    </tbody></table></div><ListPager l={l} /></>}</>);
+}
+
+function ContestEdit() {
+  const { key = "" } = useParams(); const isNew = key === "moi"; const nav = useNavigate();
+  const blank = () => { const s = Math.ceil(Date.now() / 3600000 + 24) * 3600; return { key: "", name: "", description: "", start_at: s, end_at: s + 7200, format: "icpc", is_public: true, rated: false, problems: [] as any[] }; };
+  const [c, setC] = useState<any>(isNew ? blank() : null); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  const [add, setAdd] = useState("");
+  const { d: probs } = useLoad<any[]>("/api/admin/problems");
+  useEffect(() => { if (!isNew) api(`/api/admin/contests/${key}`).then(setC).catch(e => setMsg("Lỗi: " + e.message)); }, [key]);
+  if (!c) return msg ? <p className="err">{msg}</p> : <Loading />;
+  const set = (k: string, v: any) => setC({ ...c, [k]: v });
+  const save = async () => { setBusy(true); setMsg("");
+    try { const r = await api(isNew ? "/api/admin/contests" : `/api/admin/contests/${key}`, { method: isNew ? "POST" : "PUT", json: c });
+      setMsg("Đã lưu"); if (isNew || r.key !== key) nav(`/quan-tri/cuoc-thi/${r.key}`, { replace: true }); }
+    catch (e: any) { setMsg("Lỗi: " + e.message); } finally { setBusy(false); } };
+  const del = async () => { try { await api(`/api/admin/contests/${key}`, { method: "DELETE" }); nav("/quan-tri/cuoc-thi"); } catch (e: any) { setMsg("Lỗi: " + e.message); } };
+  const move = (i: number, j: number) => { const x = [...c.problems]; if (j < 0 || j >= x.length) return; [x[i], x[j]] = [x[j], x[i]]; set("problems", x); };
+  const options = (probs || []).filter((p: any) => p.status === "ready" && !c.problems.some((x: any) => x.slug === p.slug));
+  const addSlug = () => { const p = (probs || []).find((x: any) => x.slug === add.trim()); if (!p) { setMsg("Không có đề " + add); return; }
+    set("problems", [...c.problems, { slug: p.slug, title: p.title, points: 100 }]); setAdd(""); };
+  return (<>
+    <div className="toolbar"><Link to="/quan-tri/cuoc-thi">← Cuộc thi</Link><h2 style={{ margin: 0 }}>{isNew ? "Tạo cuộc thi" : c.name}</h2>
+      {!isNew && <Link className="btn" to={`/cuoc-thi/${key}`}>Xem trang cuộc thi</Link>}
+      <button className="btn primary" disabled={busy} onClick={save}>{busy ? "Đang lưu…" : "Lưu"}</button></div>
+    {msg && <div className={"banner " + (msg.startsWith("Lỗi") ? "" : "info")}>{msg}</div>}
+    <div className="formgrid">
+      <div className="field"><label htmlFor="ck">Mã (dùng trong đường dẫn)</label><input id="ck" value={c.key} placeholder="vd: tuan-1" onChange={e => set("key", e.target.value.toLowerCase())} /></div>
+      <div className="field"><label htmlFor="cn">Tên cuộc thi</label><input id="cn" value={c.name} onChange={e => set("name", e.target.value)} /></div>
+      <div className="field"><label htmlFor="cs">Bắt đầu</label><input id="cs" type="datetime-local" value={toLocal(c.start_at)} onChange={e => set("start_at", fromLocal(e.target.value))} /></div>
+      <div className="field"><label htmlFor="ce">Kết thúc</label><input id="ce" type="datetime-local" value={toLocal(c.end_at)} onChange={e => set("end_at", fromLocal(e.target.value))} /></div>
+      <div className="field"><label htmlFor="cf">Thể thức</label><select id="cf" value={c.format} onChange={e => set("format", e.target.value)}><option value="icpc">ICPC: số bài đúng, phạt thời gian</option><option value="ioi">IOI: điểm theo test</option></select></div>
+      <div className="field"><label>Tuỳ chọn</label><label className="small"><input type="checkbox" checked={c.is_public} onChange={e => set("is_public", e.target.checked)} /> Công khai</label>
+        <label className="small"><input type="checkbox" checked={c.rated} onChange={e => set("rated", e.target.checked)} /> Tính điểm xếp hạng</label></div>
+      <div className="field" style={{ gridColumn: "1/-1" }}><label htmlFor="cd">Mô tả (Markdown)</label><textarea id="cd" rows={5} value={c.description} onChange={e => set("description", e.target.value)} /></div>
+    </div>
+    <h3>Đề bài</h3>
+    <p className="small muted">Đề ẩn (visibility “Ẩn”) sẽ chỉ hiện với mọi người khi cuộc thi bắt đầu. Chỉ chọn được đề đã có bộ test.</p>
+    <div className="tbl"><table className="t"><thead><tr><th>Bài</th><th>Mã đề</th><th>Tên</th><th>Điểm (IOI)</th><th></th></tr></thead><tbody>
+      {c.problems.map((p: any, i: number) => <tr key={p.slug}><td className="mono"><b>{String.fromCharCode(65 + i)}</b></td><td className="mono small">{p.slug}</td><td>{p.title}</td>
+        <td><input type="number" style={{ width: 90 }} value={p.points} onChange={e => { const x = [...c.problems]; x[i] = { ...p, points: +e.target.value }; set("problems", x); }} /></td>
+        <td style={{ whiteSpace: "nowrap" }}><button className="lnk" onClick={() => move(i, i - 1)}>↑</button> <button className="lnk" onClick={() => move(i, i + 1)}>↓</button> · <button className="lnk" onClick={() => set("problems", c.problems.filter((_: any, j: number) => j !== i))}>Bỏ</button></td></tr>)}
+      {!c.problems.length && <tr><td colSpan={5} className="muted small">Chưa có đề</td></tr>}
+    </tbody></table></div>
+    <div className="toolbar" style={{ marginTop: 8 }}>
+      <input className="search" list="cprobs" style={{ maxWidth: 320 }} placeholder="Gõ mã đề để thêm…" value={add} onChange={e => setAdd(e.target.value)} onKeyDown={e => e.key === "Enter" && addSlug()} aria-label="Thêm đề" />
+      <datalist id="cprobs">{options.slice(0, 400).map((p: any) => <option key={p.slug} value={p.slug}>{p.title}</option>)}</datalist>
+      <button className="btn" onClick={addSlug} disabled={!add.trim()}>Thêm đề</button>
+      {!isNew && <button className="btn ghost" style={{ marginLeft: "auto" }} onClick={del}>Xoá cuộc thi</button>}
+    </div>
+  </>);
 }

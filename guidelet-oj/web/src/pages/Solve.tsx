@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import { api, Problem, Submission, LANGS, VERDICT_VI, diffClass, Brief } from "../api";
 import { Md } from "../md";
@@ -11,10 +11,11 @@ import { Loading } from "../components/Brand";
 
 type RunRes = { compile_error?: string; results: { id: string; verdict: string; stdout: string; stderr: string; ms: number; input?: string; expected?: string }[] };
 const ls = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch {} } };
-const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+import { useDark } from "../theme";
 
 export default function Solve() {
-  const { slug = "" } = useParams(); const { me, tags } = useApp(); const nav = useNavigate();
+  const { slug = "" } = useParams(); const { me, tags } = useApp(); const nav = useNavigate(); const darkOn = useDark();
+  const [sp] = useSearchParams(); const contest = sp.get("contest");
   const [p, setP] = useState<Problem | null>(null); const [err, setErr] = useState("");
   const [lang, setLang] = useState(() => ls.get("oj.lang") || "cpp17");
   const [code, setCode] = useState(""); const codeRef = useRef(""); codeRef.current = code;
@@ -80,7 +81,7 @@ export default function Solve() {
       setSub({ status: "error", error: "Chưa có mã để nộp. Hãy viết mã vào trình soạn thảo trước." } as any);
       return;
     }
-    try { setSub(await api<Submission>(`/api/problems/${slug}/submit`, { method: "POST", json: { language: lang, source: code } })); }
+    try { setSub(await api<Submission>(contest ? `/api/contests/${contest}/submit/${slug}` : `/api/problems/${slug}/submit`, { method: "POST", json: { language: lang, source: code } })); }
     catch (e: any) { setSub({ status: "error", error: e.message } as any); }
   };
   const tagsHidden = p.status !== "ac" && !showTags;
@@ -102,12 +103,18 @@ export default function Solve() {
             <button className={tab === "similar" ? "on" : ""} onClick={() => setTab("similar")}>Tương tự</button></div></div>
           <div className="pc">
             {tab === "stmt" && <div className="sbody">
+              {contest && <div className="banner info">Đang làm trong cuộc thi <Link to={`/cuoc-thi/${contest}`}><b>{contest}</b></Link>. Bài nộp ở trang này được tính vào bảng xếp hạng khi cuộc thi đang diễn ra.</div>}
               <h1 className="ptitle">{p.slug} · {vi ? p.title : p.title_en || p.title}</h1>
               <div className="lims"><span>⏱ {p.time_limit_ms / 1000} giây</span><span>▦ {p.memory_limit_mb} MB</span>
                 <span className={"df " + diffClass(p.rating)}>{p.rating || "?"}</span>
                 {tagsHidden ? <button className="lnk" onClick={() => setShowTags(true)}>Hiện chủ đề</button> : p.tags.map(t => <span key={t} className="tagchip">{tagVi(tags, t)}</span>)}
                 {p.statement.vi && p.statement.en && <button className="lnk" onClick={() => setVi(!vi)}>{vi ? "English" : "Tiếng Việt"}</button>}</div>
-              {p.build !== "ready" && <div className="banner">{p.build === "building" ? "⏳ " : ""}{p.status_note || "Đề chưa có bộ test."}{p.build === "building" && " Trang sẽ tự cập nhật; trong lúc chờ bạn vẫn chạy thử được với ví dụ."}</div>}
+              {p.build !== "ready" && <div className="banner">{p.build === "building" ? "⏳ " : ""}{p.status_note || "Đề chưa có bộ test."}{p.build === "building" && " Trang sẽ tự cập nhật; trong lúc chờ bạn vẫn chạy thử được với ví dụ."}
+                {p.build === "building" && <BuildBar slug={slug} />}
+                {p.build === "draft" && (p.is_owner || me?.role === "ADMIN") && <button className="btn" style={{ marginLeft: 10 }} onClick={() => {
+                  const url = p.is_owner ? `/api/my-problems/${slug}/rebuild` : `/api/admin/problems/${slug}/rebuild`;
+                  api(url, { method: "POST" }).then(() => setP({ ...p, build: "building", status_note: "Đang sinh lại bộ test bằng testgen (3–8 phút)." })).catch(x => alert(x.message));
+                }}>Sinh lại test</button>}</div>}
               <Md text={st.legend} />
               <div className="sh">Dữ liệu vào</div><Md text={st.input} />
               <div className="sh">Kết quả</div><Md text={st.output} />
@@ -135,7 +142,7 @@ export default function Solve() {
             <span className="muted small">Tự lưu nháp</span>
             <button className="btn ghost small" style={{ marginLeft: "auto" }} onClick={() => setCode(LANGS[lang].tpl)}>Mẫu</button></div>
           <div className="pc" style={{ overflow: "hidden" }}>
-            <Editor height="100%" language={LANGS[lang].monaco} value={code} onChange={v => setCode(v || "")} theme={dark() ? "vs-dark" : "light"}
+            <Editor height="100%" language={LANGS[lang].monaco} value={code} onChange={v => setCode(v || "")} theme={darkOn ? "vs-dark" : "light"}
               options={{ fontSize: 13.5, minimap: { enabled: false }, scrollBeyondLastLine: false, automaticLayout: true, tabSize: 4, fontFamily: "JetBrains Mono, monospace" }} />
           </div></>,
         tests: <>
@@ -180,4 +187,22 @@ export default function Solve() {
       }} />
     </div>
   );
+}
+
+
+type BP = { pct: number; stage: string | null; step: string | null; elapsed_s: number | null };
+function BuildBar({ slug }: { slug: string }) {
+  const [b, setB] = useState<BP | null>(null);
+  useEffect(() => {
+    let on = true;
+    const tick = () => api<BP>(`/api/problems/${slug}/build-progress`).then(x => on && setB(x)).catch(() => {});
+    tick(); const t = setInterval(tick, 3000);
+    return () => { on = false; clearInterval(t); };
+  }, [slug]);
+  if (!b) return null;
+  const mm = b.elapsed_s != null ? `${Math.floor(b.elapsed_s / 60)}:${String(b.elapsed_s % 60).padStart(2, "0")}` : "";
+  return <div className="buildbar">
+    <div className="buildbar-track"><div className="buildbar-fill" style={{ width: `${Math.max(3, b.pct)}%` }} /></div>
+    <div className="small"><b>{b.pct}%</b> · {b.stage}{b.step ? ` — ${b.step}` : ""}{mm && <span className="muted"> · đã chạy {mm}</span>}</div>
+  </div>;
 }

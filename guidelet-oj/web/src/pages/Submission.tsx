@@ -4,9 +4,10 @@ import { useParams, Link } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import { api, Submission, LANGS, VERDICT_VI, ago } from "../api";
 import { useApp, NeedLogin } from "../App";
+import { useDark } from "../theme";
 
 export default function SubmissionPage() {
-  const { id = "" } = useParams(); const { me } = useApp();
+  const { id = "" } = useParams(); const { me } = useApp(); const dark = useDark();
   const [s, setS] = useState<Submission | null>(null); const [err, setErr] = useState("");
   useEffect(() => {
     if (!me) return;
@@ -35,7 +36,6 @@ export default function SubmissionPage() {
   if (!me) return <div className="page"><NeedLogin what="xem bài nộp" /></div>;
   if (err) return <div className="page empty">{err}</div>;
   if (!s) return <div className="page empty">Đang tải…</div>;
-  const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
   return (
     <div className="page">
       <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 14, flexWrap: "wrap" }}>

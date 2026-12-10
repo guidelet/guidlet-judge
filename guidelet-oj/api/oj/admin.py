@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from .config import DATA, TESTGEN_URL, OLLAMA_URL, MODEL
-from . import db, judge, build, rag, feedback, hint_routing, quality, approach
+from . import db, judge, build, rag, feedback, hint_routing, quality, approach, xai
 from .main import current_user, _hash, _sub
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -407,7 +407,7 @@ def set_auto_feedback(r: FeedbackToggle, u=Depends(admin)):
     return get_auto_feedback(u)
 
 
-FEATURES = {"text_hint_routing": hint_routing, "quality": quality, "approach_hint": approach}
+FEATURES = {"text_hint_routing": hint_routing, "quality": quality, "approach_hint": approach, "xai_explain": xai}
 
 
 @router.get("/assistant-features")

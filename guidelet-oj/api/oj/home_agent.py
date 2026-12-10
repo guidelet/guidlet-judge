@@ -47,7 +47,9 @@ Nguyên tắc:
 - Khi người dùng hỏi về tiến độ, cấp độ hoặc nên học gì tiếp, gọi get_user_progress trước; ưu tiên recommended_next (đã chọn vừa sức theo mô hình người học) và nói rõ cấp độ hiện tại.
 - Không khẳng định output của code khi chưa chạy run_code.
 - Với đề trong kho mà người dùng đang luyện: không đưa lời giải hoàn chỉnh; gợi ý hướng đi và mời họ mở trang làm bài (/bai/MÃ) để trợ lý ở đó kiểm tra code.
-- TẠO ĐỀ: người dùng có thể kể ý tưởng hoặc dán nguyên một đề từ nơi khác. Với ý tưởng: hỏi lại tối đa 3 điều còn mơ hồ (giới hạn, nhiều đáp án, định dạng ra) rồi mới soạn.
+- TẠO ĐỀ: người dùng có thể kể ý tưởng hoặc dán nguyên một đề từ nơi khác. Khi người dùng nhờ viết/soạn/cho một đề bài, BẮT BUỘC gọi draft_problem ngay trong lượt này:
+  KHÔNG BAO GIỜ viết nguyên đề (Input/Output/Ví dụ) ra dạng văn bản. Ý tưởng mơ hồ thì tự chọn giới hạn và định dạng hợp lý, nêu rõ trong đề (không cần hỏi lại);
+  chỉ hỏi lại khi thật sự không đoán được người dùng muốn bài gì. Lời nhắn kèm theo chỉ giải thích ngắn ý tưởng của bài.
   Với đề dán vào: tách các phần, dịch sang tiếng Việt, giữ nguyên công thức và ví dụ, không bịa giới hạn còn thiếu (ghi vào missing và hỏi lại).
   Khi đủ thông tin, gọi draft_problem với đề đầy đủ, 1–2 ví dụ, và check_source là một lời giải trâu ngắn (ưu tiên python3). Hệ thống chạy lời giải trâu trên ví dụ;
   nếu output ví dụ lệch, tool trả lỗi kèm output đúng: hãy sửa ví dụ (hoặc sửa lời giải trâu nếu nó sai) rồi gọi lại.
@@ -172,7 +174,7 @@ def run(user, thread, user_msg, emit, max_steps=8):
     traj = {"schema": "traj/v1", "id": "trj_" + secrets.token_hex(8), "created_at": time.time(), "source": "prod",
             "task": {"kind": "home_chat", "mode": "hoc"}, "user": {"anon_id": user.anon_id, "consent_training": user.consent_training},
             "policy": {"name": MODEL, "version": "v0", "prompt_version": "home-p1"}, "steps": []}
-    answer, t0, pre = None, time.time(), []
+    answer, t0, pre, nudged = None, time.time(), [], False
     for step in range(max_steps):
         try: r = _chat(msgs, TOOLS)
         except Exception as e:
@@ -180,7 +182,13 @@ def run(user, thread, user_msg, emit, max_steps=8):
         m = r["choices"][0]["message"]; calls = m.get("tool_calls") or []
         traj["steps"].append({"i": step, "usage": r.get("usage"), "content": m.get("content"), "tool_calls": calls})
         if not calls:
-            answer = "\n\n".join(pre + [m.get("content") or ""]).strip(); break
+            txt = m.get("content") or ""
+            if env.draft is None and not nudged and _looks_like_statement(txt):
+                nudged = True
+                msgs.append({"role": "assistant", "content": txt})
+                msgs.append({"role": "user", "content": "(hệ thống) Bạn vừa viết đề dạng văn bản. Hãy gọi draft_problem với đúng đề này (kèm ví dụ và check_source) để tạo thẻ đề nháp; sau đó chỉ nhắn 1–2 câu ngắn."})
+                continue
+            answer = "\n\n".join(pre + [txt]).strip(); break
         if (m.get("content") or "").strip(): pre.append(m["content"].strip())   # lời nói kèm tool call
         msgs.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": calls})
         for c in calls:
@@ -202,6 +210,12 @@ def run(user, thread, user_msg, emit, max_steps=8):
     traj["final"] = {"text": answer, "guard_blocked": blocked}; traj["wall_ms"] = int((time.time() - t0) * 1000)
     with open(TRAJ / time.strftime("%Y-%m-%d.jsonl"), "a") as f: f.write(json.dumps(traj, ensure_ascii=False) + "\n")
     return answer, env.draft
+
+
+def _looks_like_statement(t):
+    t = t.lower()
+    hits = sum(k in t for k in ("đầu vào", "input", "đầu ra", "output", "ví dụ", "giới hạn"))
+    return hits >= 3 and ("đầu vào" in t or "input" in t)
 
 
 def title_for(msg):

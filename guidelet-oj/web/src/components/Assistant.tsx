@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, sse, HintSource, Submission, SubmissionReport } from "../api";
+import { HintExplanation } from "./HintExplanation";
 import { Md } from "../md";
 import { AssistantSubmissionReport, HintCredit, loadingHint } from "./SubmissionFeedback";
 
@@ -18,6 +19,7 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
   const [msgs, setMsgs] = useState<Msg[]>([]); const [live, setLive] = useState<Tool[]>([]);
   const [text, setText] = useState(""); const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"hoc" | "luyen">("hoc"); const [level, setLevel] = useState(0);
+  const [xaiEnabled, setXaiEnabled] = useState(false);
   const [loading, setLoading] = useState(false);
   const lastLoadedReport = useRef<string>();
   const generation = useRef(0);
@@ -29,6 +31,7 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
     const revision = generation.current;
     api(`/api/problems/${slug}/assistant`).then(t => {
       if (active && revision === generation.current) {
+        setXaiEnabled(!!t.xai_enabled);
         setMsgs(t.messages); setLevel(t.hint_level); setLoading(t.m3_loading); setClearedAt(t.cleared_at ?? 0);
       }
     }).catch(() => {});
@@ -40,6 +43,7 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
     const revision = generation.current;
     api(`/api/problems/${slug}/assistant`).then(t => {
       if (!active || revision !== generation.current) return;
+      setXaiEnabled(!!t.xai_enabled);
       if ((t.cleared_at ?? 0) > (clearedAt ?? 0)) {
         setClearedAt(t.cleared_at);
         setMsgs(t.messages);
@@ -77,7 +81,7 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
         else { const t = [...tools].reverse().find(x => x.name === d.name && x.status === "running"); if (t) { t.status = "done"; t.summary = d.summary; t.ms = d.ms; } }
         setLive([...tools]);
       } else if (ev === "hint_status") setLoading(d.m3_loading);
-      else if (ev === "hint_source") { source = d; setLoading(d.fallback_reason === "m2_not_ready"); }
+      else if (ev === "hint_source") { source = d; setLoading(d.fallback_reason === "m2_not_ready"); if (d.explanation_id) setXaiEnabled(true); }
       else if (ev === "message") {
         setMsgs(x => [...x, { role: "assistant", content: d.content, tools: [...tools], hint_source: source, at: Date.now() / 1000 }]);
         if (typeof d.hint_level === "number") setLevel(previous => Math.max(previous, d.hint_level));
@@ -137,7 +141,7 @@ export default function Assistant({ slug, closeControl, open, getCode, language,
       {messages.map((m, i) => m.role === "user" ? <div key={i} className="msg user">{m.content}</div> :
         <div key={m.submission_report || i} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {!!m.tools?.length && <div className="tools">{m.tools.map((t, j) => <div key={j}><span className="ok">✓</span>{TOOL_VI[t.name] || t.name}{t.summary ? ` · ${t.summary}` : ""}</div>)}</div>}
-          <div className={m.report ? "msg assistant workspace-feedback" : "msg assistant"}>{m.report ? <AssistantSubmissionReport report={m.report} at={m.submission_report === submission?.id ? submission?.created_at ?? m.at : m.at} /> : <Md text={m.content} />}{m.hint_source && <HintCredit source={m.hint_source} />}</div></div>)}
+          <div className={m.report ? "msg assistant workspace-feedback" : "msg assistant"}>{m.report ? <AssistantSubmissionReport xaiEnabled={xaiEnabled} report={m.report} at={m.submission_report === submission?.id ? submission?.created_at ?? m.at : m.at} /> : <Md text={m.content} />}{m.hint_source && <HintCredit source={m.hint_source} />}{xaiEnabled && (m.hint_source?.explanation_id || (m.hint_source?.served_by.startsWith("m2:") && !m.hint_source.fallback_reason)) && <HintExplanation id={m.hint_source.explanation_id} />}</div></div>)}
       {busy && <div className="tools">{live.length ? live.map((t, j) => <div key={j}><span className={t.status === "done" ? "ok" : "run"}>{t.status === "done" ? "✓" : "◌"}</span>{TOOL_VI[t.name] || t.name}{t.summary ? ` · ${t.summary}` : "…"}</div>) : <div><span className="run">◌</span>Đang suy nghĩ…</div>}</div>}
       {loggedIn && !isOwner && mode === "hoc" && loading && <p className="small muted" role="status">{loadingHint}</p>}
       {loggedIn && !messages.length && <div className="quick">

@@ -3,25 +3,12 @@ import { useNavigate, Link } from "react-router-dom";
 import { api, Brief, diffClass } from "../api";
 import { useApp, tagVi } from "../App";
 import { Loading, Empty } from "../components/Brand";
+import { Pager } from "../components/List";
 
 const BANDS: [string, number, number, string][] = [["800–1100", 0, 1199, "d1"], ["1200–1500", 1200, 1599, "d2"], ["1600–1900", 1600, 1999, "d3"], ["2000+", 2000, 9999, "d4"]];
 const load = (k: string, d: any) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const save = (k: string, v: any) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
-function Pager({ page, pages, onPage, size, onSize }: { page: number; pages: number; onPage: (p: number) => void; size: number; onSize: (n: number) => void }) {
-  const nums: (number | "…")[] = [];
-  for (let i = 1; i <= pages; i++) {
-    if (i === 1 || i === pages || Math.abs(i - page) <= 1) nums.push(i);
-    else if (nums[nums.length - 1] !== "…") nums.push("…");
-  }
-  return <nav className="pager" aria-label="Phân trang">
-    <button className="pg" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Trang trước">‹</button>
-    {nums.map((n, i) => n === "…" ? <span key={"e" + i} className="pgdots">…</span> :
-      <button key={n} className={"pg " + (n === page ? "on" : "")} aria-current={n === page ? "page" : undefined} onClick={() => onPage(n)}>{n}</button>)}
-    <button className="pg" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Trang sau">›</button>
-    <label className="small muted pgsize">Mỗi trang <select value={size} onChange={e => onSize(+e.target.value)}>{[25, 50, 100].map(n => <option key={n}>{n}</option>)}</select></label>
-  </nav>;
-}
 
 export default function Problems() {
   const { me, tags } = useApp(); const nav = useNavigate();

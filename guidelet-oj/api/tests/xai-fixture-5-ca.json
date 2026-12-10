@@ -1,0 +1,26 @@
+{
+  "ghi chú": "Điểm che nhóm và mức mong đợi từ năm ca pilot v1. Ngưỡng 0,25 được suy ra từ các ca, chưa đối chiếu mã gốc.",
+  "nhóm": ["đề", "mã nộp", "ca kiểm thử kèm kết quả", "cấp gợi ý", "chẩn đoán"],
+  "ca": {
+    "15/B": {
+      "điểm che nhóm": {"đề": 0.282522097839085, "mã nộp": 0.05661482965277123, "ca kiểm thử kèm kết quả": 0.0016003872318405554, "cấp gợi ý": 0.01147121197408632, "chẩn đoán": 0.47984961265022796},
+      "mức mong đợi": {"đề": "vừa", "mã nộp": "ít", "ca kiểm thử kèm kết quả": "ít", "cấp gợi ý": "ít", "chẩn đoán": "nhiều nhất"}
+    },
+    "193/B": {
+      "điểm che nhóm": {"đề": 0.03415997714442626, "mã nộp": 0.05417642967826064, "ca kiểm thử kèm kết quả": 0.00812929698991055, "cấp gợi ý": -0.004865521819832297, "chẩn đoán": 0.15991055760478562},
+      "mức mong đợi": {"đề": "ít", "mã nộp": "vừa", "ca kiểm thử kèm kết quả": "ít", "cấp gợi ý": "chưa thấy ảnh hưởng", "chẩn đoán": "nhiều nhất"}
+    },
+    "446/A": {
+      "điểm che nhóm": {"đề": 0.13028450619780105, "mã nộp": 0.030962512187983987, "ca kiểm thử kèm kết quả": 0.0029043250491551376, "cấp gợi ý": 0.03129765313646224, "chẩn đoán": 0.31237252697348217},
+      "mức mong đợi": {"đề": "vừa", "mã nộp": "ít", "ca kiểm thử kèm kết quả": "ít", "cấp gợi ý": "ít", "chẩn đoán": "nhiều nhất"}
+    },
+    "621/B": {
+      "điểm che nhóm": {"đề": 0.01667811294364907, "mã nộp": 0.07827907317696045, "ca kiểm thử kèm kết quả": 0.02072581006499863, "cấp gợi ý": 0.011862250241636368, "chẩn đoán": 0.2906729565013165},
+      "mức mong đợi": {"đề": "ít", "mã nộp": "vừa", "ca kiểm thử kèm kết quả": "ít", "cấp gợi ý": "ít", "chẩn đoán": "nhiều nhất"}
+    },
+    "853/D": {
+      "điểm che nhóm": {"đề": 0.2067525734307572, "mã nộp": -0.010577455041792555, "ca kiểm thử kèm kết quả": -0.003196602512277519, "cấp gợi ý": 0.022372453928425295, "chẩn đoán": 0.18174503630110822},
+      "mức mong đợi": {"đề": "nhiều nhất", "mã nộp": "chưa thấy ảnh hưởng", "ca kiểm thử kèm kết quả": "chưa thấy ảnh hưởng", "cấp gợi ý": "ít", "chẩn đoán": "vừa"}
+    }
+  }
+}

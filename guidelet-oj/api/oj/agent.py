@@ -40,6 +40,9 @@ TOOLS = [
 SYSTEM = """Bạn là trợ lý giải thuật trong một online judge tiếng Việt. Người dùng đang làm đề bên dưới.
 Nguyên tắc:
 - Trả lời bằng tiếng Việt, ngắn gọn, thân thiện. Công thức viết trong $...$.
+- Trả lời ĐÚNG câu người dùng vừa hỏi trước tiên. Hỏi về đề, tiến độ dựng test hay hệ thống thì trả lời từ mục "Trạng thái bộ test" bên dưới, KHÔNG chạy code.
+- Chỉ gọi tool khi câu trả lời cần kiểm chứng trên code; mỗi lượt gọi tối đa 3 lần, không chạy lại cùng một việc. Không nhắc tên tool nội bộ (run_code, compare_with_reference…) với người dùng.
+- Nếu đề chưa có lời giải tham chiếu (bộ test đang dựng hoặc dựng lỗi), nói rõ là tính năng so với lời giải đúng chưa dùng được vì lý do đó; đừng nói là do người dùng chưa nộp bài.
 - KHÔNG khẳng định code đúng/sai, chạy chậm hay sai ở input nào khi chưa chạy tool để kiểm chứng trong lượt này.
 - Khi bài bị WA: tự tạo 10–30 input NHỎ đúng định dạng đề (có trường hợp biên) và gọi compare_with_reference để tìm phản ví dụ; nêu phản ví dụ nhỏ nhất.
 - Khi bị TLE: ước lượng độ phức tạp từ code, có thể dùng measure_time; so với giới hạn của đề.
@@ -234,12 +237,31 @@ def submission_wording(report, has_basis, quality):
     return {key: wording[key] for key, options in allowed.items() if wording.get(key) in options}
 
 
+def _build_ctx(problem):
+    st = problem.status
+    if st == "ready":
+        return f"# Trạng thái bộ test\nĐã sẵn sàng: {problem.n_tests} test, có lời giải tham chiếu."
+    try:
+        from . import progress
+        b = progress.progress(problem.slug, st)
+    except Exception:
+        b = {}
+    if st == "building":
+        mm = b.get("elapsed_s")
+        return ("# Trạng thái bộ test\nĐang dựng (chưa nộp/chấm được, chưa có lời giải tham chiếu). "
+                f"Tiến độ khoảng {b.get('pct', 0)}% — {b.get('stage') or ''} {('— ' + b['step']) if b.get('step') else ''}"
+                + (f"; đã chạy {mm // 60} phút {mm % 60} giây" if mm is not None else "") +
+                ". Thường mất 3–8 phút; thanh tiến độ hiển thị ở đầu trang đề.")
+    return f"# Trạng thái bộ test\nChưa có bộ test dùng được ({st}). Ghi chú: {problem.status_note or ''}. Tác giả có thể bấm \"Sinh lại test\" ở đầu trang đề."
+
+
 def run(user, problem, thread, user_msg, code, language, mode, level, emit, *, submission=None, grounding=None, missing_grounding=False):
     """Chạy một lượt; emit(event, data) đẩy SSE. Trả câu trả lời cuối."""
     st = problem.statement.get("vi") or problem.statement.get("en") or {}
     ctx = (f"# Đề: {problem.title_vi or problem.title_en}\nGiới hạn: {problem.time_limit_ms} ms, {problem.memory_limit_mb} MB\n\n"
            f"{st.get('legend','')}\n\n## Dữ liệu vào\n{st.get('input','')}\n\n## Kết quả\n{st.get('output','')}\n\n"
            f"## Ví dụ\n" + "\n".join(f"Vào:\n{s['input']}\nRa:\n{s['output']}" for s in problem.samples[:2]) +
+           "\n\n" + _build_ctx(problem) +
            f"\n\n# Code hiện tại của người dùng ({judge.LANGS.get(language, language)}):\n```\n{code[:12000]}\n```")
     sys = SYSTEM.format(mode_rules=MODE_RULES[mode].format(level=level))
     if grounding is not None:

@@ -40,14 +40,28 @@ class SubmissionFixture(unittest.TestCase):
         db.init_db()
         with db.SessionLocal() as s:
             self.user = db.User(username="student", password_hash="fixture")
-            self.problem = db.Problem(slug="test", title_vi="Bài mẫu", n_tests=1,
-                                      samples=[{"input": "public input", "output": "public output"}])
+            self.problem = db.Problem(
+                slug="test",
+                title_vi="Bài mẫu",
+                n_tests=1,
+                samples=[{"input": "public input", "output": "public output"}],
+            )
             s.add_all([self.user, self.problem])
             s.flush()
-            s.add(db.Testcase(problem_id=self.problem.id, ordinal=1,
-                              input_text="SECRET_HIDDEN_INPUT", expected_output="SECRET_HIDDEN_OUTPUT"))
-            self.thread = db.Thread(user_id=self.user.id, problem_id=self.problem.id, hint_level=2,
-                                    messages=[{"role": "user", "content": "Gợi ý 2"}])
+            s.add(
+                db.Testcase(
+                    problem_id=self.problem.id,
+                    ordinal=1,
+                    input_text="SECRET_HIDDEN_INPUT",
+                    expected_output="SECRET_HIDDEN_OUTPUT",
+                )
+            )
+            self.thread = db.Thread(
+                user_id=self.user.id,
+                problem_id=self.problem.id,
+                hint_level=2,
+                messages=[{"role": "user", "content": "Gợi ý 2"}],
+            )
             s.add(self.thread)
             s.commit()
 
@@ -56,15 +70,22 @@ class SubmissionFixture(unittest.TestCase):
 
     def add_submission(self, **kwargs):
         with db.SessionLocal() as s:
-            sub = db.Submission(user_id=self.user.id, problem_id=self.problem.id,
-                                source="print(1)", language="python3", **kwargs)
+            sub = db.Submission(
+                user_id=self.user.id,
+                problem_id=self.problem.id,
+                source="print(1)",
+                language="python3",
+                **kwargs,
+            )
             s.add(sub)
             s.commit()
             return sub.id
 
     def judged(self, verdict):
         sid = self.add_submission()
-        with patch.object(judge, "run_operation", return_value={"results": [{"id": "1", "verdict": verdict}]}):
+        with patch.object(
+            judge, "run_operation", return_value={"results": [{"id": "1", "verdict": verdict}]}
+        ):
             judge.judge_submission(sid)
         return sid
 
@@ -75,8 +96,11 @@ class SubmissionFixture(unittest.TestCase):
         feedback.process(*feedback._jobs.get_nowait())
 
     def trajectories(self):
-        return [json.loads(line) for p in self.path.glob("????-??-??.jsonl")
-                for line in p.read_text(encoding="utf-8").splitlines()]
+        return [
+            json.loads(line)
+            for p in self.path.glob("????-??-??.jsonl")
+            for line in p.read_text(encoding="utf-8").splitlines()
+        ]
 
 
 class SubmissionTests(SubmissionFixture):
@@ -179,8 +203,9 @@ class SubmissionTests(SubmissionFixture):
         self.assertEqual(self.get(sid)["feedback"]["status"], "pending")
         before = policy_log.LOG.read_bytes()
         row = json.loads(before)
-        self.assertEqual((row["policy_name"], row["executed_action"], row["shown_to_learner"]),
-                         ("none_guard", 0, False))
+        self.assertEqual(
+            (row["policy_name"], row["executed_action"], row["shown_to_learner"]), ("none_guard", 0, False)
+        )
         meta = {"served_by": f"m2:{MODEL_ID}", "fallback_reason": None, "latency_s": 0.1}
         with patch.object(hint, "generate", return_value=("Kiểm tra điều kiện biên.", meta)) as generate:
             self.run_job()
@@ -195,7 +220,7 @@ class SubmissionTests(SubmissionFixture):
             self.assertEqual(thread.hint_level, 2)
             self.assertEqual(thread.messages[:-1], self.thread.messages)
             self.assertEqual(thread.messages[-1]["submission_report"], sid)
-        row, = self.trajectories()
+        (row,) = self.trajectories()
         self.assertEqual(row["task"]["kind"], "hint_m2_auto")
         self.assertEqual(row["request_origin"], "system_auto_after_submit")
         self.assertTrue(row["exclude_from_ope"])
@@ -208,7 +233,9 @@ class SubmissionTests(SubmissionFixture):
 
     def test_hourly_limit(self):
         for _ in range(20):
-            self.add_submission(status="done", verdict="WA", finished_at=time.time(), feedback=feedback.result("ready"))
+            self.add_submission(
+                status="done", verdict="WA", finished_at=time.time(), feedback=feedback.result("ready")
+            )
         sid = self.judged("WA")
         self.assertEqual(self.get(sid)["feedback"]["status"], "skipped_limit")
         self.assertTrue(feedback._jobs.empty())
@@ -216,10 +243,15 @@ class SubmissionTests(SubmissionFixture):
     def test_model_error_preserves_judging_and_failed_fallback_provenance(self):
         sid = self.judged("WA")
         meta = {"served_by": "fallback:agent", "fallback_reason": "m2_error", "latency_s": 0.1}
-        with patch.object(hint, "generate", return_value=(None, meta)), patch.object(agent, "run", return_value=None):
+        with (
+            patch.object(hint, "generate", return_value=(None, meta)),
+            patch.object(agent, "run", return_value=None),
+        ):
             self.run_job()
         result = self.get(sid)
-        self.assertEqual((result["status"], result["verdict"], result["feedback"]["status"]), ("done", "WA", "error"))
+        self.assertEqual(
+            (result["status"], result["verdict"], result["feedback"]["status"]), ("done", "WA", "error")
+        )
         self.assertEqual(result["feedback"]["fallback_reason"], "m2_error")
 
     def test_exception_in_generation_preserves_judging(self):
@@ -253,8 +285,11 @@ class SubmissionTests(SubmissionFixture):
         self.add_submission(status="done", verdict="AC", passed=99, total=99)
         judge_mock = Mock(return_value={"results": [{"id": "0", "verdict": "WA", "stdout": "public actual"}]})
         model = Mock(side_effect=['{"status": "ok"}', '{"status": "ok", "hint": "Kiểm tra dữ liệu mẫu."}'])
-        with patch.object(hint, "controller_status", return_value={MODEL_ID: {"ready": True}}), \
-                patch.object(judge, "evaluate", judge_mock), patch.object(hint, "chat", model):
+        with (
+            patch.object(hint, "controller_status", return_value={MODEL_ID: {"ready": True}}),
+            patch.object(judge, "evaluate", judge_mock),
+            patch.object(hint, "chat", model),
+        ):
             self.run_job()
         self.assertEqual(self.get(sid)["feedback"]["status"], "ready")
         self.assertEqual(judge_mock.call_args.args[2], [("0", "public input", "public output")])
@@ -270,7 +305,12 @@ class SubmissionTests(SubmissionFixture):
         model_id = f"m2:{MODEL_ID}"
         cases = [
             ({MODEL_ID: {"ready": True}}, '{"status":"ok","hint":"mẫu"}', model_id, None),
-            ({MODEL_ID: {"ready": True}}, '{"status":"insufficient_evidence"}', model_id, "insufficient_evidence_shown"),
+            (
+                {MODEL_ID: {"ready": True}},
+                '{"status":"insufficient_evidence"}',
+                model_id,
+                "insufficient_evidence_shown",
+            ),
             ({MODEL_ID: {"ready": True}}, OSError("network"), "fallback:agent", "m2_error"),
             ({MODEL_ID: {"ready": False}}, "", "fallback:agent", "m2_not_ready"),
             ({}, "", "fallback:agent", "m2_unavailable"),
@@ -278,11 +318,14 @@ class SubmissionTests(SubmissionFixture):
         for status, output, served, reason in cases:
             with self.subTest(reason=reason):
                 emit = Mock()
-                with patch.object(hint, "controller_status", return_value=status), \
-                        patch.object(hint, "evidence", return_value=(None, "null")), \
-                        patch.object(hint, "chat", side_effect=['{"status":"ok"}', output]) as model:
-                    text, meta = hint.answer(self.user, self.problem, "code", "python3", 1, "hoc", emit,
-                                             lambda: "Trợ lý chung")
+                with (
+                    patch.object(hint, "controller_status", return_value=status),
+                    patch.object(hint, "evidence", return_value=(None, "null")),
+                    patch.object(hint, "chat", side_effect=['{"status":"ok"}', output]) as model,
+                ):
+                    text, meta = hint.answer(
+                        self.user, self.problem, "code", "python3", 1, "hoc", emit, lambda: "Trợ lý chung"
+                    )
                 self.assertTrue(text)
                 self.assertEqual((meta["served_by"], meta["fallback_reason"]), (served, reason))
                 emit.assert_any_call("hint_source", hint.source(meta))
@@ -304,10 +347,17 @@ class SubmissionTests(SubmissionFixture):
 
         for text, served, reason in cases:
             meta = {"served_by": served, "fallback_reason": reason, "latency_s": 0.1}
-            with patch.object(hint, "generate", return_value=(text, meta)), \
-                    patch.object(agent, "run", return_value="Dùng trợ lý chung"), patch.object(main.limits, "hit"), \
-                    patch.object(main, "StreamingResponse", side_effect=lambda body, **kwargs: body):
-                response = main.chat(self.problem.slug, main.ChatReq(message="Gợi ý", hint_level=2, hint_request=True), self.user)
+            with (
+                patch.object(hint, "generate", return_value=(text, meta)),
+                patch.object(agent, "run", return_value="Dùng trợ lý chung"),
+                patch.object(main.limits, "hit"),
+                patch.object(main, "StreamingResponse", side_effect=lambda body, **kwargs: body),
+            ):
+                response = main.chat(
+                    self.problem.slug,
+                    main.ChatReq(message="Gợi ý", hint_level=2, hint_request=True),
+                    self.user,
+                )
                 stream = "".join(response)
             self.assertIn("event: hint_source", stream)
             self.assertIn("event: message", stream)
@@ -319,14 +369,20 @@ class SubmissionTests(SubmissionFixture):
             (path / file.name).write_bytes(file.read_bytes())
         stats = admin.hint_stats()
         self.assertEqual(stats["served_by"], {f"m2:{MODEL_ID}": 2, "fallback:agent": 2})
-        self.assertEqual(stats["fallback_reason"], {"none": 1, "insufficient_evidence_shown": 1,
-                                                   "m2_error": 1, "m2_not_ready": 1})
+        self.assertEqual(
+            stats["fallback_reason"],
+            {"none": 1, "insufficient_evidence_shown": 1, "m2_error": 1, "m2_not_ready": 1},
+        )
         self.assertNotIn("Gợi ý mẫu", json.dumps(stats, ensure_ascii=False))
 
     def test_status_cached_for_ten_seconds(self):
         db.set_setting("hint_model", MODEL_ID)
-        with patch.object(hint, "ctl", side_effect=[{MODEL_ID: {"ready": False}}, {MODEL_ID: {"ready": True}}]) as ctl, \
-                patch.object(hint.time, "monotonic", side_effect=[0, 1, 9, 11, 11]):
+        with (
+            patch.object(
+                hint, "ctl", side_effect=[{MODEL_ID: {"ready": False}}, {MODEL_ID: {"ready": True}}]
+            ) as ctl,
+            patch.object(hint.time, "monotonic", side_effect=[0, 1, 9, 11, 11]),
+        ):
             self.assertTrue(hint.loading())
             self.assertTrue(hint.loading())
             self.assertFalse(hint.loading())

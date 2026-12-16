@@ -18,6 +18,7 @@ def run_hint(monkeypatch):
     monkeypatch.setattr(approach.hint, "trajectory", trajectory)
     monkeypatch.setattr(approach.scales, "profile", lambda _: {"prerequisite_level": "L3"})
     monkeypatch.setattr(approach.scales, "knowledge", lambda _: {"level": "L2"})
+
     def run(text, stage=1):
         chat.return_value = json.dumps({"status": "ok", "text": text})
         user = SimpleNamespace(id="test")
@@ -27,14 +28,24 @@ def run_hint(monkeypatch):
         result = approach.respond(user, problem, thread, request, 0, Mock())
         payload = json.loads(chat.call_args.args[2][1]["content"])
         return result, payload, trajectory.call_args
+
     return run
 
 
-@pytest.mark.parametrize("text", [
-    "Hãy dùng CẤP SỐ NHÂN.", "Thu cap so nhan.", "Ví dụ 1, 3, 9.",
-    "Dùng lũy thừa của 3.", "Hãy tính 2^n.", "Thử cố định 37.",
-    "Xét x * k.", "Hãy dùng a[i].", "Dùng DFS.",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hãy dùng CẤP SỐ NHÂN.",
+        "Thu cap so nhan.",
+        "Ví dụ 1, 3, 9.",
+        "Dùng lũy thừa của 3.",
+        "Hãy tính 2^n.",
+        "Thử cố định 37.",
+        "Xét x * k.",
+        "Hãy dùng a[i].",
+        "Dùng DFS.",
+    ],
+)
 def test_h1_replaces_leaks(run_hint, text):
     (answer, meta, _), payload, logged = run_hint(text)
     assert answer == approach.H1_FALLBACK
@@ -45,11 +56,18 @@ def test_h1_replaces_leaks(run_hint, text):
     assert REFERENCE not in str(logged.args[4])
 
 
-@pytest.mark.parametrize("text", [
-    "Hãy đọc lại ràng buộc của n và thử vài giá trị nhỏ.",
-    "Đọc kỹ dữ liệu vào.", "Hãy thử n bằng 2.", "Tự kiểm tra điều kiện của đề.",
-    "Hãy chuyển sang xét các giá trị nhỏ của n.", "Thử với n = 1 và n = 2.", "Xét khi n ≤ 5.",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hãy đọc lại ràng buộc của n và thử vài giá trị nhỏ.",
+        "Đọc kỹ dữ liệu vào.",
+        "Hãy thử n bằng 2.",
+        "Tự kiểm tra điều kiện của đề.",
+        "Hãy chuyển sang xét các giá trị nhỏ của n.",
+        "Thử với n = 1 và n = 2.",
+        "Xét khi n ≤ 5.",
+    ],
+)
 def test_h1_keeps_safe_text(run_hint, text):
     (answer, meta, _), payload, _ = run_hint(text)
     assert answer == text
@@ -69,6 +87,7 @@ def test_higher_stages_keep_reference_and_existing_behavior(run_hint, stage):
 def test_h1_limits_safe_response_to_three_sentences(run_hint):
     (answer, _, _), _, _ = run_hint("Đọc đề. Xem dữ liệu vào. Kiểm tra ràng buộc. Thử tay.")
     assert answer == "Đọc đề. Xem dữ liệu vào. Kiểm tra ràng buộc."
+
 
 def test_h1_replaces_code_rejected_by_protected(run_hint):
     text = "```python\nprint(n)\n```"

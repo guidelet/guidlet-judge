@@ -1,7 +1,7 @@
-import json
 from unittest.mock import Mock, patch
 
 from test_submission_feedback import MODEL_ID, SubmissionFixture
+
 from oj import admin, agent, db, feedback, hint, hint_routing, main, quality
 
 actual_submission_wording = agent.submission_wording
@@ -14,7 +14,9 @@ def quality_fixture():
 class SubmitAssistantTests(SubmissionFixture):
     def setUp(self):
         super().setUp()
-        self.env = patch.dict("os.environ", {"OJ_AUTO_FEEDBACK": "1", "OJ_QUALITY": "1", "OJ_TEXT_HINT_ROUTING": "1"})
+        self.env = patch.dict(
+            "os.environ", {"OJ_AUTO_FEEDBACK": "1", "OJ_QUALITY": "1", "OJ_TEXT_HINT_ROUTING": "1"}
+        )
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -22,14 +24,24 @@ class SubmitAssistantTests(SubmissionFixture):
         db.set_setting("hint_model", MODEL_ID)
 
     def model(self, reason=None):
-        return ("Kiểm tra biến đếm." if reason is None else None,
-                {"served_by": f"m2:{MODEL_ID}" if reason is None else "fallback:agent",
-                 "fallback_reason": reason, "latency_s": 0.1, "diagnosis": {"status": "ok"}})
+        return (
+            "Kiểm tra biến đếm." if reason is None else None,
+            {
+                "served_by": f"m2:{MODEL_ID}" if reason is None else "fallback:agent",
+                "fallback_reason": reason,
+                "latency_s": 0.1,
+                "diagnosis": {"status": "ok"},
+            },
+        )
 
     def chat(self, message, code="print(1)", **kwargs):
-        with patch.object(main.limits, "hit") as hit, \
-                patch.object(main, "StreamingResponse", side_effect=lambda body, **kw: body):
-            stream = "".join(main.chat(self.problem.slug, main.ChatReq(message=message, code=code, **kwargs), self.user))
+        with (
+            patch.object(main.limits, "hit") as hit,
+            patch.object(main, "StreamingResponse", side_effect=lambda body, **kw: body),
+        ):
+            stream = "".join(
+                main.chat(self.problem.slug, main.ChatReq(message=message, code=code, **kwargs), self.user)
+            )
         hit.assert_called_once_with("chat", self.user.id)
         self.assertNotIn("event: error", stream)
         return stream
@@ -48,7 +60,7 @@ class SubmitAssistantTests(SubmissionFixture):
             ('```json\n{"status":"ok"}\n```', "ok"),
             ('văn bản {"status":"ok"} văn bản', "ok"),
             ('{"status":"first"} {"status":"last"} {"other":42}', "last"),
-            ('văn bản {không phải JSON}', None),
+            ("văn bản {không phải JSON}", None),
         ]
         for text, expected in cases:
             with self.subTest(text=text):
@@ -57,9 +69,11 @@ class SubmitAssistantTests(SubmissionFixture):
         self.selected()
         for consent in (False, True):
             self.user.consent_training = consent
-            with patch.object(hint, "controller_status", return_value={MODEL_ID: {"ready": True}}), \
-                    patch.object(hint, "evidence", return_value=(None, "null")), \
-                    patch.object(hint, "chat", side_effect=['{"status":"ok"}', "x" * 250]):
+            with (
+                patch.object(hint, "controller_status", return_value={MODEL_ID: {"ready": True}}),
+                patch.object(hint, "evidence", return_value=(None, "null")),
+                patch.object(hint, "chat", side_effect=['{"status":"ok"}', "x" * 250]),
+            ):
                 answer, meta = hint.generate(self.user, self.problem, "", "python3", 1, Mock())
             self.assertIsNone(answer)
             self.assertEqual(meta["fallback_reason"], "parse_error")
@@ -134,11 +148,15 @@ class SubmitAssistantTests(SubmissionFixture):
         with db.SessionLocal() as s:
             s.get(db.Thread, self.thread.id).last_hint = hint_routing.basis(*self.model(), "print(1)", 1)
             s.commit()
-        with patch.object(hint, "generate", return_value=self.model()) as generate, \
-                patch.object(agent, "run", return_value="Xem lại số đếm bước đầu.") as general:
+        with (
+            patch.object(hint, "generate", return_value=self.model()) as generate,
+            patch.object(agent, "run", return_value="Xem lại số đếm bước đầu.") as general,
+        ):
             stream = self.chat("Ý bạn là sao?")
             generate.assert_not_called()
-            self.assertEqual(general.call_args.kwargs["grounding"]["code_sha256"], hint_routing.digest("print(1)"))
+            self.assertEqual(
+                general.call_args.kwargs["grounding"]["code_sha256"], hint_routing.digest("print(1)")
+            )
             self.assertIn('"served_by": "m2+agent"', stream)
             self.chat("Dòng 11 trong gợi ý nghĩa là gì?", code="print(2)")
             self.assertEqual(generate.call_args.args[4], 1)
@@ -146,7 +164,10 @@ class SubmitAssistantTests(SubmissionFixture):
 
     def test_07_meta_uses_general_agent_only(self):
         self.selected()
-        with patch.object(hint, "generate") as generate, patch.object(agent, "run", return_value="Mình sẽ giải thích kỹ hơn.") as general:
+        with (
+            patch.object(hint, "generate") as generate,
+            patch.object(agent, "run", return_value="Mình sẽ giải thích kỹ hơn.") as general,
+        ):
             stream = self.chat("Sao bạn trả lời ngắn vậy?")
         general.assert_called_once()
         self.assertNotIn("grounding", general.call_args.kwargs)
@@ -155,7 +176,10 @@ class SubmitAssistantTests(SubmissionFixture):
 
     def test_08_explicit_text_hint_moves_at_most_to_three(self):
         self.selected()
-        with patch.object(hint, "generate", return_value=self.model()) as generate, patch.object(agent, "run", return_value="Giải thích gợi ý."):
+        with (
+            patch.object(hint, "generate", return_value=self.model()) as generate,
+            patch.object(agent, "run", return_value="Giải thích gợi ý."),
+        ):
             self.chat("gợi ý tiếp")
             self.chat("gợi ý tiếp")
         self.assertEqual([call.args[4] for call in generate.call_args_list], [3, 3])
@@ -176,8 +200,18 @@ class SubmitAssistantTests(SubmissionFixture):
         with patch.object(agent, "_chat", return_value=model) as completion, db.SessionLocal() as s:
             thread = s.get(db.Thread, self.thread.id)
             for level in (1, 2):
-                output = agent.run(self.user, self.problem, thread, "Giải thích", "print(1)", "python3",
-                                   "hoc", level, Mock(), grounding={"text": "Biến đếm", "level": level})
+                output = agent.run(
+                    self.user,
+                    self.problem,
+                    thread,
+                    "Giải thích",
+                    "print(1)",
+                    "python3",
+                    "hoc",
+                    level,
+                    Mock(),
+                    grounding={"text": "Biến đếm", "level": level},
+                )
                 self.assertIn(agent.SHORT_CODE_NOTICE, output)
                 self.assertNotIn("print(1)", output)
                 self.assertNotIn("tools", completion.call_args.kwargs)
@@ -186,16 +220,32 @@ class SubmitAssistantTests(SubmissionFixture):
                 self.assertIn(self.problem.title_vi, system)
         self.assertIn("```", agent.guard_grounded("```py\na\nb\nc\n```", 1))
         self.selected()
-        with patch.object(hint, "generate", return_value=self.model("parse_error")), \
-                patch.object(hint, "chat", return_value='{"status":"ok","next":"specific"}') as reply:
+        with (
+            patch.object(hint, "generate", return_value=self.model("parse_error")),
+            patch.object(hint, "chat", return_value='{"status":"ok","next":"specific"}') as reply,
+        ):
             stream = self.chat("Gợi ý")
         reply.assert_called_once()
         self.assertIn(hint_routing.NO_BASIS, stream)
 
     def test_11_routes_fifteen_hint_and_fifteen_other_sentences(self):
-        hints = ["gợi ý", "gợi ý đi", "cho em gợi ý với", "mình bí rồi", "hint please",
-                 "bế tắc quá", "gợi ý tiếp", "nhờ gợi ý", "gợi ý thêm", "cho mình một manh mối",
-                 "mình mắc kẹt", "không biết bắt đầu từ đâu", "give me a hint", "hint 2", "gợi ý nhé, đừng lộ lời giải"]
+        hints = [
+            "gợi ý",
+            "gợi ý đi",
+            "cho em gợi ý với",
+            "mình bí rồi",
+            "hint please",
+            "bế tắc quá",
+            "gợi ý tiếp",
+            "nhờ gợi ý",
+            "gợi ý thêm",
+            "cho mình một manh mối",
+            "mình mắc kẹt",
+            "không biết bắt đầu từ đâu",
+            "give me a hint",
+            "hint 2",
+            "gợi ý nhé, đừng lộ lời giải",
+        ]
         other = {
             "Đề bài yêu cầu gì vậy?": "general",
             "Độ phức tạp của bài này là gì?": "general",
@@ -224,7 +274,10 @@ class SubmitAssistantTests(SubmissionFixture):
         for sentence, expected in other.items():
             with self.subTest(sentence=sentence):
                 self.assertEqual(hint_routing.classify(sentence), expected)
-                with patch.object(hint, "generate") as generate, patch.object(agent, "run", return_value="Trả lời") as general:
+                with (
+                    patch.object(hint, "generate") as generate,
+                    patch.object(agent, "run", return_value="Trả lời") as general,
+                ):
                     self.chat(sentence)
                 generate.assert_not_called()
                 general.assert_called_once()
@@ -232,10 +285,18 @@ class SubmitAssistantTests(SubmissionFixture):
 
     def test_disabled_text_routing_uses_original_agent_for_every_route(self):
         self.selected()
-        with patch.dict("os.environ", {"OJ_TEXT_HINT_ROUTING": "0"}), \
-                patch.object(hint, "generate") as generate, patch.object(agent, "run", return_value="Trả lời") as general:
-            for sentence in ("Gợi ý tiếp", "Cho mình xem lời giải", "Giải thích gợi ý vừa rồi",
-                             "Chạy thử code với input 5 3", "Bạn là ai?"):
+        with (
+            patch.dict("os.environ", {"OJ_TEXT_HINT_ROUTING": "0"}),
+            patch.object(hint, "generate") as generate,
+            patch.object(agent, "run", return_value="Trả lời") as general,
+        ):
+            for sentence in (
+                "Gợi ý tiếp",
+                "Cho mình xem lời giải",
+                "Giải thích gợi ý vừa rồi",
+                "Chạy thử code với input 5 3",
+                "Bạn là ai?",
+            ):
                 self.chat(sentence)
         self.assertEqual(general.call_count, 5)
         self.assertTrue(all("grounding" not in call.kwargs for call in general.call_args_list))
@@ -250,27 +311,67 @@ class SubmitAssistantTests(SubmissionFixture):
                 ("badName = 1\notherName = 2\nprint(badName + otherName)", 2, [1, 2]),
                 ("print(1000000007)\nprint(1e9+7)", 3, [1, 2]),
                 ("a= 1\nb= 2\nc= 10\nprint(a+b+c)", 3, [1, 2, 3]),
-                ("import sys\ninput = sys.stdin.readline\nN = int(input())\nfor _ in range(N):\n  print(-1, 0, 1, 2, 10, 26, 128, 256)\nprint(26, 128, 256)", 4, []),
+                (
+                    "import sys\ninput = sys.stdin.readline\nN = int(input())\nfor _ in range(N):\n  print(-1, 0, 1, 2, 10, 26, 128, 256)\nprint(26, 128, 256)",
+                    4,
+                    [],
+                ),
                 ("def show():\n    return 0\n    print(1)\nshow()", 2, [3]),
-                ("# giữ thứ tự nhập\n# giữ thứ tự nhập\n# giữ thứ tự nhập\n# giữ thứ tự nhập\nprint(0)", 3, [2, 3, 4]),
+                (
+                    "# giữ thứ tự nhập\n# giữ thứ tự nhập\n# giữ thứ tự nhập\n# giữ thứ tự nhập\nprint(0)",
+                    3,
+                    [2, 3, 4],
+                ),
             ],
             "cpp20": [
                 ("int main() {\nif (true) {\nreturn 0;\n}\n}", 1, [2, 3]),
-                ("// printf();\n\n// note\n// printf();\nint main() {\n  // printf();\n  return 0;\n}", 1, [1, 6]),
+                (
+                    "// printf();\n\n// note\n// printf();\nint main() {\n  // printf();\n  return 0;\n}",
+                    1,
+                    [1, 6],
+                ),
                 ("int main() {\n  if (true)\n    foo();\n    bar();\n  return 0;\n}", 2, [4]),
                 ("int main() {\n  return 1000000007 + f(1e9+7);\n}", 3, [2]),
-                ("using ll = long long;\nint main() {\n  for (int i = 0; i < 2; i++) {\n    f(2);\n  }\n  return 0;\n}", 4, []),
-                ("int main() {\n  int some_value = f();\n  int other_value = f();\n  int third_value = f();\n  int wrongName = f();\n  int OtherWrong = f();\n  return some_value + other_value + third_value + wrongName + OtherWrong;\n}", 2, [5, 6]),
+                (
+                    "using ll = long long;\nint main() {\n  for (int i = 0; i < 2; i++) {\n    f(2);\n  }\n  return 0;\n}",
+                    4,
+                    [],
+                ),
+                (
+                    "int main() {\n  int some_value = f();\n  int other_value = f();\n  int third_value = f();\n  int wrongName = f();\n  int OtherWrong = f();\n  return some_value + other_value + third_value + wrongName + OtherWrong;\n}",
+                    2,
+                    [5, 6],
+                ),
             ],
             "java": [
-                ("class Main {\n  public static void main(String[] args) {\n  System.out.println(1);\n  }\n}", 1, [3]),
-                ("class Main {\n  public static void main(String[] args) {\n    int bad_name = 1;\n    int other_name = 2;\n    System.out.println(bad_name + other_name);\n  }\n}", 2, [3, 4]),
-                ("class Main {\n  public static void main(String[] args) {\n    System.out.println(1000000007);\n    System.out.println(1e9+7);\n  }\n}", 3, [3, 4]),
-                ("class Main {\n  static class FastReader {\n    int un_used = 42;\n  }\n  public static void main(String[] args) {\n    System.out.println(2);\n  }\n}", 4, []),
+                (
+                    "class Main {\n  public static void main(String[] args) {\n  System.out.println(1);\n  }\n}",
+                    1,
+                    [3],
+                ),
+                (
+                    "class Main {\n  public static void main(String[] args) {\n    int bad_name = 1;\n    int other_name = 2;\n    System.out.println(bad_name + other_name);\n  }\n}",
+                    2,
+                    [3, 4],
+                ),
+                (
+                    "class Main {\n  public static void main(String[] args) {\n    System.out.println(1000000007);\n    System.out.println(1e9+7);\n  }\n}",
+                    3,
+                    [3, 4],
+                ),
+                (
+                    "class Main {\n  static class FastReader {\n    int un_used = 42;\n  }\n  public static void main(String[] args) {\n    System.out.println(2);\n  }\n}",
+                    4,
+                    [],
+                ),
             ],
             "c": [
                 ("int main() {\n  int unused = 0;\n  return 0;\n}", 2, [2]),
-                ("int main() {\n  int result= 0;\n  result= 1;\n  result= 2;\n  return result;\n}", 3, [2, 3, 4]),
+                (
+                    "int main() {\n  int result= 0;\n  result= 1;\n  result= 2;\n  return result;\n}",
+                    3,
+                    [2, 3, 4],
+                ),
             ],
         }
         fixtures["cpp17"] = fixtures["cpp20"]
@@ -286,17 +387,50 @@ class SubmitAssistantTests(SubmissionFixture):
                         self.assertEqual(result["template_lines"], [2])
 
     def test_13_rejects_unverified_model_grades(self):
-        self.assertIsNone(quality.validate({"B1": {"level": 1, "condition": "repeat_mergeable", "evidence": []}}, "B1", 20)["level"])
-        self.assertIsNone(quality.validate({"B2": {"level": 2, "condition": "misleading_names", "evidence": []}}, "B2", 20)["level"])
+        self.assertIsNone(
+            quality.validate({"B1": {"level": 1, "condition": "repeat_mergeable", "evidence": []}}, "B1", 20)[
+                "level"
+            ]
+        )
+        self.assertIsNone(
+            quality.validate({"B2": {"level": 2, "condition": "misleading_names", "evidence": []}}, "B2", 20)[
+                "level"
+            ]
+        )
         evidence = [{"line": 2, "end": 4, "note": "Bản 1"}]
-        self.assertIsNone(quality.validate({"B1": {"level": 1, "condition": "repeat_mergeable", "evidence": evidence}}, "B1", 20)["level"])
-        self.assertIsNone(quality.validate({"B2": {"level": 2, "condition": "misleading_names",
-                          "evidence": [{"line": 21, "note": "Tên không phù hợp"}]}}, "B2", 20)["level"])
-        self.assertIsNone(quality.validate({"B2": {"level": 2, "condition": "unknown_expression", "evidence": evidence}}, "B2", 20)["level"])
+        self.assertIsNone(
+            quality.validate(
+                {"B1": {"level": 1, "condition": "repeat_mergeable", "evidence": evidence}}, "B1", 20
+            )["level"]
+        )
+        self.assertIsNone(
+            quality.validate(
+                {
+                    "B2": {
+                        "level": 2,
+                        "condition": "misleading_names",
+                        "evidence": [{"line": 21, "note": "Tên không phù hợp"}],
+                    }
+                },
+                "B2",
+                20,
+            )["level"]
+        )
+        self.assertIsNone(
+            quality.validate(
+                {"B2": {"level": 2, "condition": "unknown_expression", "evidence": evidence}}, "B2", 20
+            )["level"]
+        )
 
-        with patch.object(hint, "chat", return_value='{"status":"ok","tests":"Qua 0/1 test",'
-                          '"learner":"L4","next":"hãy thay toàn bộ chương trình"}'):
-            wording = actual_submission_wording({"verdict": "WA", "passed": 0, "total": 1, "learner": None}, False, None)
+        with patch.object(
+            hint,
+            "chat",
+            return_value='{"status":"ok","tests":"Qua 0/1 test",'
+            '"learner":"L4","next":"hãy thay toàn bộ chương trình"}',
+        ):
+            wording = actual_submission_wording(
+                {"verdict": "WA", "passed": 0, "total": 1, "learner": None}, False, None
+            )
         self.assertEqual(wording, {"tests": "Qua 0/1 test"})
 
     def test_14_quality_and_summary_failures_preserve_verdict(self):
@@ -315,17 +449,25 @@ class SubmitAssistantTests(SubmissionFixture):
             sid = self.judged("WA")
             self.assertTrue(feedback._jobs.empty())
             self.assertEqual(self.get(sid)["feedback"]["status"], "none")
-        with patch.dict("os.environ", {"OJ_QUALITY": "0"}), patch.object(hint, "generate", return_value=self.model()):
+        with (
+            patch.dict("os.environ", {"OJ_QUALITY": "0"}),
+            patch.object(hint, "generate", return_value=self.model()),
+        ):
             sid = self.judged("WA")
             self.run_job()
             quality.evaluate.assert_not_called()
             self.assertIsNone(self.get(sid)["quality"])
-        with patch.dict("os.environ", {"OJ_TEXT_HINT_ROUTING": "0"}), patch.object(hint, "generate") as generate, \
-                patch.object(agent, "run", return_value="Trợ lý chung") as legacy:
+        with (
+            patch.dict("os.environ", {"OJ_TEXT_HINT_ROUTING": "0"}),
+            patch.object(hint, "generate") as generate,
+            patch.object(agent, "run", return_value="Trợ lý chung") as legacy,
+        ):
             self.chat("Gợi ý tiếp")
         generate.assert_not_called()
         legacy.assert_called_once()
         admin.set_assistant_feature(admin.AssistantFeatureToggle(name="quality", enabled=False), self.user)
         self.assertFalse(quality.enabled())
-        admin.set_assistant_feature(admin.AssistantFeatureToggle(name="text_hint_routing", enabled=False), self.user)
+        admin.set_assistant_feature(
+            admin.AssistantFeatureToggle(name="text_hint_routing", enabled=False), self.user
+        )
         self.assertFalse(hint_routing.enabled())

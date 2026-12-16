@@ -1,38 +1,50 @@
 """Ước lượng Barem v1.5, không dùng kết quả chấm để tính chất lượng."""
+
 import ast
-from collections import Counter, defaultdict
-from decimal import Decimal, InvalidOperation
 import io
 import json
-import os
-from pathlib import Path
 import re
 import tokenize
+from collections import Counter, defaultdict
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from . import db, hint
-from .config import MODEL, OLLAMA_URL
+from .config import MODEL, OLLAMA_URL, env_flag
 
 NOTICE = "Đây là ước lượng tự động, có thể sai; không dùng làm điểm chính thức."
 PROMPT = Path(__file__).parent / "prompts" / "quality_b1_b2.txt"
 CONDITIONS = {
     "B1": {
-        "repeat_mergeable": {1, 2}, "mixed_io": {1}, "repeat_not_mergeable": {2},
-        "inconsistent_functions": {2}, "functions": {4}, "short": {"N/A"},
+        "repeat_mergeable": {1, 2},
+        "mixed_io": {1},
+        "repeat_not_mergeable": {2},
+        "inconsistent_functions": {2},
+        "functions": {4},
+        "short": {"N/A"},
     },
     "B2": {
-        "uninformative_names": {1, 2}, "misleading_names": {1, 2}, "readable_names": {4},
-        "hard_expressions": {2}, "nested_ternary": {2}, "comprehension": {2}, "complex_lambda": {2},
-        "logical_instead_of_if": {2}, "embedded_assignment": {2},
+        "uninformative_names": {1, 2},
+        "misleading_names": {1, 2},
+        "readable_names": {4},
+        "hard_expressions": {2},
+        "nested_ternary": {2},
+        "comprehension": {2},
+        "complex_lambda": {2},
+        "logical_instead_of_if": {2},
+        "embedded_assignment": {2},
     },
 }
 BRACE_TOKENS = re.compile(r'//[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
-C_DECL = re.compile(r"^\s*(?:(?:const|final|static)\s+)*(?:int|long(?: long)?|double|float|bool|boolean|char|String|auto)\s+([A-Za-z_]\w*)\s*(?=[=;\[])")
+C_DECL = re.compile(
+    r"^\s*(?:(?:const|final|static)\s+)*(?:int|long(?: long)?|double|float|bool|boolean|char|String|auto)\s+([A-Za-z_]\w*)\s*(?=[=;\[])"
+)
 NUMBER = r"(?:0[xX][\da-fA-F]+|0[bB][01]+|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
 NUMBERS = re.compile(rf"(?<![\w.])(-?{NUMBER})(?:[lLfFuU]+)?(?:\s*\+\s*({NUMBER})(?:[lLfFuU]+)?)?(?![\w.])")
 
 
 def env_enabled():
-    return os.environ.get("OJ_QUALITY", "1") == "1"
+    return env_flag("OJ_QUALITY")
 
 
 def enabled():
@@ -74,27 +86,37 @@ def lexical(source, python):
             value = match.group()
             if not value.startswith(("//", "/*")):
                 continue
-            prefix = source[source.rfind("\n", 0, match.start()) + 1:match.start()]
+            prefix = source[source.rfind("\n", 0, match.start()) + 1 : match.start()]
             start = source.count("\n", 0, match.start()) + 1
             if not prefix.strip():
                 for line, part in enumerate(value.splitlines(), start):
-                    comments[line].append(part.removeprefix("//").removeprefix("/*").removesuffix("*/").lstrip(" *"))
+                    comments[line].append(
+                        part.removeprefix("//").removeprefix("/*").removesuffix("*/").lstrip(" *")
+                    )
     return mask(source, spans).splitlines(), comments
 
 
 def templates(lines, python):
     excluded = set()
     for index, line in enumerate(lines):
-        if re.match(r"\s*(?:#define\b|typedef\b|using\s+(?:namespace\b|\w+\s*=)|input\s*=\s*sys\.stdin\.readline\b)", line):
+        if re.match(
+            r"\s*(?:#define\b|typedef\b|using\s+(?:namespace\b|\w+\s*=)|input\s*=\s*sys\.stdin\.readline\b)",
+            line,
+        ):
             excluded.add(index + 1)
             continue
-        if not re.match(r"^\s*(?:(?:(?:public|private|static|final)\s+)*class\s+FastReader\b|def\s+(?:gcd|power|chmin)\s*\(|"
-                        r"(?:[\w:<>,*&]+\s+)+(?:gcd|power|chmin)\s*\([^;]*\)\s*\{)", line):
+        if not re.match(
+            r"^\s*(?:(?:(?:public|private|static|final)\s+)*class\s+FastReader\b|def\s+(?:gcd|power|chmin)\s*\(|"
+            r"(?:[\w:<>,*&]+\s+)+(?:gcd|power|chmin)\s*\([^;]*\)\s*\{)",
+            line,
+        ):
             continue
         if python:
             indent = len(line) - len(line.lstrip())
             end = index + 1
-            while end < len(lines) and (not lines[end].strip() or len(lines[end]) - len(lines[end].lstrip()) > indent):
+            while end < len(lines) and (
+                not lines[end].strip() or len(lines[end]) - len(lines[end].lstrip()) > indent
+            ):
                 end += 1
         else:
             end, depth = index, 0
@@ -151,15 +173,26 @@ def python_facts(source, lines):
         constants = set()
         for node in tree.body:
             if isinstance(node, ast.Assign) and isinstance(node.value, (ast.Constant, ast.Tuple)):
-                constants.update((target.id, target.lineno) for target in node.targets
-                                 if isinstance(target, ast.Name) and target.id.isupper())
+                constants.update(
+                    (target.id, target.lineno)
+                    for target in node.targets
+                    if isinstance(target, ast.Name) and target.id.isupper()
+                )
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                names.append((node.name, node.lineno, "class" if isinstance(node, ast.ClassDef) else "variable"))
+                names.append(
+                    (node.name, node.lineno, "class" if isinstance(node, ast.ClassDef) else "variable")
+                )
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-                names.append((node.id, node.lineno, "constant" if (node.id, node.lineno) in constants else "variable"))
+                names.append(
+                    (node.id, node.lineno, "constant" if (node.id, node.lineno) in constants else "variable")
+                )
             for _, children in ast.iter_fields(node):
-                if isinstance(children, list) and children and all(isinstance(child, ast.stmt) for child in children):
+                if (
+                    isinstance(children, list)
+                    and children
+                    and all(isinstance(child, ast.stmt) for child in children)
+                ):
                     terminated = False
                     for child in children:
                         if terminated:
@@ -167,23 +200,39 @@ def python_facts(source, lines):
                         if isinstance(child, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
                             terminated = True
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                loads = {child.id for child in ast.walk(node) if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load)}
+                loads = {
+                    child.id
+                    for child in ast.walk(node)
+                    if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load)
+                }
                 for child in node.body:
                     if isinstance(child, (ast.Assign, ast.AnnAssign)):
                         targets = child.targets if isinstance(child, ast.Assign) else [child.target]
                         for target in targets:
                             if isinstance(target, ast.Name) and target.id not in loads and target.id != "_":
                                 dead.add(target.lineno)
-        loads = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
-        exports = any(isinstance(node, (ast.Import, ast.ImportFrom)) and
-                      any(alias.name == "*" for alias in node.names) for node in ast.walk(tree))
+        loads = {
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        }
+        exports = any(
+            isinstance(node, (ast.Import, ast.ImportFrom)) and any(alias.name == "*" for alias in node.names)
+            for node in ast.walk(tree)
+        )
         if not exports:
             for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.decorator_list and node.name not in loads:
+                if (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and not node.decorator_list
+                    and node.name not in loads
+                ):
                     dead.add(node.lineno)
     code_lines = [(index, line) for index, line in enumerate(lines, 1) if line.strip()]
     for (i, line), (next_i, following) in zip(code_lines, code_lines[1:]):
-        if re.match(r"\s*(?:async\s+)?(?:for|while|if|elif|else|with|def|class|try|except|finally)\b.*:\s*$", line):
+        if re.match(
+            r"\s*(?:async\s+)?(?:for|while|if|elif|else|with|def|class|try|except|finally)\b.*:\s*$", line
+        ):
             block_count += 1
             if indent(line) == indent(following):
                 unindented.append(next_i)
@@ -211,7 +260,11 @@ def brace_facts(lines):
         declaration = C_DECL.match(line)
         if declaration:
             name = declaration[1]
-            kind = "constant" if re.match(r"\s*(?:(?:public|private|static)\s+)*(?:const|final)\b", line) else "variable"
+            kind = (
+                "constant"
+                if re.match(r"\s*(?:(?:public|private|static)\s+)*(?:const|final)\b", line)
+                else "variable"
+            )
             names.append((name, i, kind))
             if depth > 0 and len(re.findall(rf"\b{re.escape(name)}\b", whole)) == 1:
                 dead.add(i)
@@ -221,18 +274,24 @@ def brace_facts(lines):
             name = match[1]
             if name not in {"if", "for", "while", "switch", "catch"}:
                 names.append((name, i, "variable"))
-                if (name != "main" and re.match(r"\s*(private|static)\b", line)
-                        and len(re.findall(rf"\b{re.escape(name)}\b", whole)) == 1):
+                if (
+                    name != "main"
+                    and re.match(r"\s*(private|static)\b", line)
+                    and len(re.findall(rf"\b{re.escape(name)}\b", whole)) == 1
+                ):
                     dead.add(i)
         opening = line.count("{")
         closing = line.count("}")
         if stripped.startswith("}"):
             terminated.discard(depth)
-            if (stripped == "}" and pos > 0 and pos + 1 < len(active)):
+            if stripped == "}" and pos > 0 and pos + 1 < len(active):
                 inner = active[pos - 1][1]
                 after_i, after = active[pos + 1]
-                if (inner.rstrip().endswith(";") and after.rstrip().endswith(";")
-                        and indent(after) == indent(inner) > indent(line)):
+                if (
+                    inner.rstrip().endswith(";")
+                    and after.rstrip().endswith(";")
+                    and indent(after) == indent(inner) > indent(line)
+                ):
                     misleading.append(after_i)
         if depth in terminated and not stripped.startswith(("}", "case ", "default:", "else")):
             dead.add(i)
@@ -246,7 +305,12 @@ def brace_facts(lines):
         if re.match(r"^(if|for|while)\s*\(.*\)\s*$", stripped) and pos + 2 < len(active):
             _, body = active[pos + 1]
             after_i, after = active[pos + 2]
-            if body.rstrip().endswith(";") and indent(body) > indent(line) and indent(after) >= indent(body) and not after.lstrip().startswith(("}", "else")):
+            if (
+                body.rstrip().endswith(";")
+                and indent(body) > indent(line)
+                and indent(after) >= indent(body)
+                and not after.lstrip().startswith(("}", "else"))
+            ):
                 misleading.append(after_i)
         if depth > 0 and opening == closing == 0 and not stripped.startswith(("case ", "default:", "else")):
             extra_indent[depth].append((indent(line), i))
@@ -313,8 +377,10 @@ def classify_presentation(source, language, problem=""):
         if line in excluded or line - 1 in excluded:
             continue
         previous = {entry.strip() for entry in comments.get(line - 1, ())}
-        if any(entry.strip() in previous and len(entry.split()) >= 3 and not commented_code(entry, python)
-               for entry in entries):
+        if any(
+            entry.strip() in previous and len(entry.split()) >= 3 and not commented_code(entry, python)
+            for entry in entries
+        ):
             minor["chú thích lặp nguyên văn liền kề"].add(line)
     space = re.compile(r"(?<=\w)(\s*)([=+*/%]|==)(\s*)(?=[\w(])")
     for i, line in enumerate(lines, 1):
@@ -339,16 +405,21 @@ def classify_presentation(source, language, problem=""):
         if i > 1:
             previous = lines[i - 2].strip()
             python_block = python and previous and re.match(r"^(?:async\s+)?(?:def|class)\s+", line)
-            brace_block = (not python and previous == "}" and
-                           re.match(r"^\s*(?:[\w:<>,*&\[\]]+\s+)+\w+\s*\([^;]*\)\s*\{", line))
+            brace_block = (
+                not python
+                and previous == "}"
+                and re.match(r"^\s*(?:[\w:<>,*&\[\]]+\s+)+\w+\s*\([^;]*\)\s*\{", line)
+            )
             if python_block or brace_block:
                 minor["thiếu dòng trống giữa các khối"].add(i)
     magic = [(str(number), rows) for number, rows in numbers.items() if len(rows) >= 2]
-    findings = [(1, flat if blocks and len(flat) > blocks / 2 else [], "thân khối không thụt lề"),
-                (1, [place[0] for place in places] if len(places) >= 2 else [], "code chết hoặc bị comment lại"),
-                (2, misleading, "thụt lề làm hiểu sai khối"),
-                (2, places[0] if len(places) == 1 else [], "code chết hoặc bị comment lại"),
-                (2, wrong if len(wrong) >= 2 else [], "tên sai hoặc không nhất quán kiểu chữ")]
+    findings = [
+        (1, flat if blocks and len(flat) > blocks / 2 else [], "thân khối không thụt lề"),
+        (1, [place[0] for place in places] if len(places) >= 2 else [], "code chết hoặc bị comment lại"),
+        (2, misleading, "thụt lề làm hiểu sai khối"),
+        (2, places[0] if len(places) == 1 else [], "code chết hoặc bị comment lại"),
+        (2, wrong if len(wrong) >= 2 else [], "tên sai hoặc không nhất quán kiểu chữ"),
+    ]
     evidence = []
     level = 3 if uncertain or not any(line.strip() for line in lines) else 4
     for severity, rows, reason in findings:
@@ -358,7 +429,9 @@ def classify_presentation(source, language, problem=""):
             break
     else:
         for number, rows in magic:
-            evidence.extend({"line": line, "note": f"hằng số không tên lặp lại ({number})"} for line in sorted(set(rows)))
+            evidence.extend(
+                {"line": line, "note": f"hằng số không tên lặp lại ({number})"} for line in sorted(set(rows))
+            )
         for reason, rows in minor.items():
             if len(rows) >= 3:
                 evidence.extend({"line": line, "note": reason} for line in sorted(rows))
@@ -370,11 +443,11 @@ def classify_presentation(source, language, problem=""):
 
 
 HARD_EXPRESSIONS = {
-    "nested_ternary": re.compile(r"\?.*\?|\bif\b.+\belse\b.+\bif\b.+\belse\b", re.S),
-    "comprehension": re.compile(r"[\[\{(](?=.*\bfor\b).*(?:\bfor\b.*\bfor\b|\bif\b.*\bif\b)", re.S),
-    "complex_lambda": re.compile(r"\blambda\b.*(?:\bif\b.+\belse\b|\bfor\b|\blambda\b)", re.S),
-    "logical_instead_of_if": re.compile(r"(?:\band\b|&&|\bor\b)\s*\w+\s*\(|=.+\band\b.+\bor\b", re.S),
-    "embedded_assignment": re.compile(r"[\[(][^\]()]*(?:\+\+|--|(?<![<>=!])=(?!=))", re.S),
+    "nested_ternary": re.compile(r"\?.*\?|\bif\b.+\belse\b.+\bif\b.+\belse\b", re.DOTALL),
+    "comprehension": re.compile(r"[\[\{(](?=.*\bfor\b).*(?:\bfor\b.*\bfor\b|\bif\b.*\bif\b)", re.DOTALL),
+    "complex_lambda": re.compile(r"\blambda\b.*(?:\bif\b.+\belse\b|\bfor\b|\blambda\b)", re.DOTALL),
+    "logical_instead_of_if": re.compile(r"(?:\band\b|&&|\bor\b)\s*\w+\s*\(|=.+\band\b.+\bor\b", re.DOTALL),
+    "embedded_assignment": re.compile(r"[\[(][^\]()]*(?:\+\+|--|(?<![<>=!])=(?!=))", re.DOTALL),
 }
 
 
@@ -409,7 +482,7 @@ def validate(obj, criterion, line_count, source_lines=None):
             kind = entry.get("kind", condition)
             if not isinstance(kind, str) or kind not in HARD_EXPRESSIONS:
                 continue
-            snippet = "\n".join(source_lines[line-1:end]) if source_lines is not None else None
+            snippet = "\n".join(source_lines[line - 1 : end]) if source_lines is not None else None
             if snippet is not None:
                 if not HARD_EXPRESSIONS[kind].search(snippet):
                     continue
@@ -423,10 +496,17 @@ def validate(obj, criterion, line_count, source_lines=None):
     if condition in {"repeat_mergeable", "repeat_not_mergeable"}:
         spans = sorted({(entry["line"], entry["end"]) for entry in normalized})
         required = 3 if level == 1 else 2
-        if (len(spans) < required or (condition == "repeat_mergeable" and level == 2 and len(spans) != 2)
-                or any(left[1] >= right[0] for left, right in zip(spans, spans[1:]))):
+        if (
+            len(spans) < required
+            or (condition == "repeat_mergeable" and level == 2 and len(spans) != 2)
+            or any(left[1] >= right[0] for left, right in zip(spans, spans[1:]))
+        ):
             return item()
-    if criterion == "B2" and condition in set(CONDITIONS["B2"]) - {"uninformative_names", "misleading_names", "readable_names"}:
+    if criterion == "B2" and condition in set(CONDITIONS["B2"]) - {
+        "uninformative_names",
+        "misleading_names",
+        "readable_names",
+    }:
         if len({entry["line"] for entry in normalized}) < 2:
             return item()
     reason = result.get("reason")
@@ -439,22 +519,46 @@ def evaluate(source, language, problem):
     if not source.strip() or "\x00" in source:
         return value
     statement = problem.statement.get("vi") or problem.statement.get("en") or {}
-    context = "\n".join([problem.title_vi or problem.title_en, statement.get("legend") or "",
-                         statement.get("input") or "", statement.get("output") or "", statement.get("note") or ""])
+    context = "\n".join(
+        [
+            problem.title_vi or problem.title_en,
+            statement.get("legend") or "",
+            statement.get("input") or "",
+            statement.get("output") or "",
+            statement.get("note") or "",
+        ]
+    )
     value["B3"] = classify_presentation(source, language, context)
     if len(lines) > 300 or "\ufffd" in source:
         return value
-    instructions = ("Đọc barem nguyên văn. Chỉ chấm B1 và B2. Trả đúng một đối tượng JSON status=ok, "
-                    "B1 và B2 mỗi mục gồm level, condition, evidence [{line,end,note,kind}], reason. Với biểu thức khó đọc, kind là mã của một trong 5 dạng. "
-                    "Ghi từng bản lặp thành một mục bằng chứng riêng. Nếu chưa xác định trả level=null. "
-                    "Mã condition theo tiêu chí và mức: " +
-                    str({key: {condition: sorted(levels) for condition, levels in rules.items()} for key, rules in CONDITIONS.items()}))
-    supplied = {"language": language, "problem": context, "source": "\n".join(f"{i} | {line}" for i, line in enumerate(lines, 1))}
+    instructions = (
+        "Đọc barem nguyên văn. Chỉ chấm B1 và B2. Trả đúng một đối tượng JSON status=ok, "
+        "B1 và B2 mỗi mục gồm level, condition, evidence [{line,end,note,kind}], reason. Với biểu thức khó đọc, kind là mã của một trong 5 dạng. "
+        "Ghi từng bản lặp thành một mục bằng chứng riêng. Nếu chưa xác định trả level=null. "
+        "Mã condition theo tiêu chí và mức: "
+        + str(
+            {
+                key: {condition: sorted(levels) for condition, levels in rules.items()}
+                for key, rules in CONDITIONS.items()
+            }
+        )
+    )
+    supplied = {
+        "language": language,
+        "problem": context,
+        "source": "\n".join(f"{i} | {line}" for i, line in enumerate(lines, 1)),
+    }
     try:
-        response = hint.chat(OLLAMA_URL, MODEL, [
-            {"role": "system", "content": PROMPT.read_text(encoding="utf-8") + "\n" + instructions},
-            {"role": "user", "content": json.dumps(supplied, ensure_ascii=False)},
-        ], max_tokens=2200, timeout=60)
+        response = hint.chat(
+            OLLAMA_URL,
+            MODEL,
+            [
+                {"role": "system", "content": PROMPT.read_text(encoding="utf-8") + "\n" + instructions},
+                {"role": "user", "content": json.dumps(supplied, ensure_ascii=False)},
+            ],
+            max_tokens=2200,
+            timeout=60,
+        )
     except (OSError, ValueError, KeyError):
         return value
     obj = hint.last_json(response) or {}

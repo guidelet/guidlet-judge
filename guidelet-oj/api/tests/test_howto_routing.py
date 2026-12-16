@@ -1,12 +1,11 @@
 import json
 from unittest.mock import patch
 
-from pydantic import ValidationError
-
-from test_submission_feedback import SubmissionFixture
 import test_submit_assistant as existing
-from oj import agent, approach, db, hint, hint_routing, main
+from pydantic import ValidationError
+from test_submission_feedback import SubmissionFixture
 
+from oj import agent, approach, db, hint, hint_routing, main
 
 HOWTO = {
     "Hướng dẫn mình từng bước, chưa cần code": "general",
@@ -59,8 +58,11 @@ class HowtoTests(SubmissionFixture):
 
     def test_howto_starter_advances_h1_to_h2(self):
         model = json.dumps({"status": "ok", "text": "Hãy xem giới hạn đầu vào."}, ensure_ascii=False)
-        with patch.object(hint, "chat", return_value=model), patch.object(hint, "generate") as m3, \
-                patch.object(approach, "respond", wraps=approach.respond) as respond:
+        with (
+            patch.object(hint, "chat", return_value=model),
+            patch.object(hint, "generate") as m3,
+            patch.object(approach, "respond", wraps=approach.respond) as respond,
+        ):
             for question in HOWTO:
                 with self.subTest(question=question):
                     self.set_thread(0)
@@ -74,8 +76,12 @@ class HowtoTests(SubmissionFixture):
     def test_other_questions_keep_original_routes(self):
         saved = hint_routing.basis(*self.model(), "", 1)
         for question, route in UNCHANGED.items():
-            with self.subTest(question=question), patch.object(approach, "respond") as respond, \
-                    patch.object(agent, "run", return_value="Trả lời") as general, patch.object(hint, "generate") as m3:
+            with (
+                self.subTest(question=question),
+                patch.object(approach, "respond") as respond,
+                patch.object(agent, "run", return_value="Trả lời") as general,
+                patch.object(hint, "generate") as m3,
+            ):
                 self.set_thread(0, saved)
                 self.assertEqual(hint_routing.classify(question), route)
                 stream = self.chat(question, code="")
@@ -90,8 +96,11 @@ class HowtoTests(SubmissionFixture):
 
     def test_substantive_code_goes_to_grounded_hint(self):
         self.set_thread(0)
-        with patch.object(approach, "respond") as respond, patch.object(hint, "generate", return_value=self.model()) as m3, \
-                patch.object(agent, "run", return_value="Giải thích gợi ý") as general:
+        with (
+            patch.object(approach, "respond") as respond,
+            patch.object(hint, "generate", return_value=self.model()) as m3,
+            patch.object(agent, "run", return_value="Giải thích gợi ý") as general,
+        ):
             stream = self.chat("Dùng thuật toán gì cho bài này?", code=CODE)
         respond.assert_not_called()
         m3.assert_called_once()
@@ -101,8 +110,11 @@ class HowtoTests(SubmissionFixture):
     def test_approach_cap_and_unlocked_solution_use_original_routes(self):
         for level in (3, 4):
             self.set_thread(level)
-            with self.subTest(level=level), patch.object(approach, "respond") as respond, \
-                    patch.object(agent, "run", return_value="Trả lời") as general:
+            with (
+                self.subTest(level=level),
+                patch.object(approach, "respond") as respond,
+                patch.object(agent, "run", return_value="Trả lời") as general,
+            ):
                 self.chat("Cho mình cách giải từng bước", code="")
             respond.assert_not_called()
             general.assert_called_once()
@@ -112,9 +124,13 @@ class HowtoTests(SubmissionFixture):
         for flag in ("OJ_APPROACH_HINT", "OJ_TEXT_HINT_ROUTING"):
             for code in ("", CODE):
                 self.set_thread(0)
-                with self.subTest(flag=flag, code=code), patch.dict("os.environ", {flag: "0"}), \
-                        patch.object(approach, "respond") as respond, patch.object(hint, "generate") as m3, \
-                        patch.object(agent, "run", return_value="Trả lời") as general:
+                with (
+                    self.subTest(flag=flag, code=code),
+                    patch.dict("os.environ", {flag: "0"}),
+                    patch.object(approach, "respond") as respond,
+                    patch.object(hint, "generate") as m3,
+                    patch.object(agent, "run", return_value="Trả lời") as general,
+                ):
                     self.chat("Dùng thuật toán gì cho bài này?", code=code)
                 respond.assert_not_called()
                 m3.assert_not_called()
@@ -125,7 +141,7 @@ class HowtoTests(SubmissionFixture):
         for value in ("", " \n\t"):
             with self.subTest(source=value), self.assertRaises(ValidationError) as caught:
                 main.SubmitReq(language="python3", source=value)
-            error, = caught.exception.errors()
+            (error,) = caught.exception.errors()
             self.assertEqual(error["loc"], ("source",))
             self.assertEqual(error["msg"], "Chưa có mã để nộp. Hãy viết mã vào trình soạn thảo trước.")
         self.assertEqual(main.SubmitReq(language="python3", source=" print(1) ").source, " print(1) ")

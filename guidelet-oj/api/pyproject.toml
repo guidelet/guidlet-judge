@@ -1,0 +1,54 @@
+[project]
+name = "guidelet-oj"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "fastapi==0.115.5",
+    "uvicorn[standard]==0.32.1",
+    "sqlalchemy==2.0.36",
+    "pydantic",
+    "pydantic-core",
+    "pillow",
+    "starlette",
+]
+
+[dependency-groups]
+dev = ["pytest", "httpx", "ruff", "mypy"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "BLE", "FURB167", "RUF100"]
+# FastAPI declares request parameters and dependency injection with calls in defaults.
+ignore = ["B008"]
+
+[tool.mypy]
+python_version = "3.12"
+packages = ["oj"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+# Existing diagnostics deferred to avoid modifying unrelated features.
+[tool.ruff.lint.per-file-ignores]
+"oj/admin.py" = ["E731"]
+"oj/agent.py" = ["B905", "BLE001"]
+"oj/approach.py" = ["BLE001", "E731"]
+"oj/build.py" = ["E731", "UP031"]
+"oj/db.py" = ["E731"]
+"oj/hint.py" = ["BLE001", "E741"]
+"oj/home_agent.py" = ["BLE001"]
+"oj/judge.py" = ["B904"]
+"oj/policy_log.py" = ["BLE001"]
+"oj/quality.py" = ["B007", "B905"]
+"oj/rag.py" = ["BLE001"]
+"oj/scales.py" = ["BLE001"]
+"oj/xai.py" = ["BLE001"]
+"tests/test_submission_feedback.py" = ["F402"]
+"tests/test_xai_explain.py" = ["B905"]

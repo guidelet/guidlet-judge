@@ -5,7 +5,6 @@ import pytest
 
 from oj import hint
 
-
 BASE_EVIDENCE = "[E1] sample 1: AC\n\n[S] latest submission: WA, passed 3/4 tests\n"
 MODEL = "m2-hint-sealion-27b"
 CODE = "print('student source')"
@@ -28,13 +27,26 @@ def generate(monkeypatch):
     monkeypatch.setattr(hint, "evidence", lambda *a, **kw: ("WA", BASE_EVIDENCE))
     fill = Mock(wraps=hint.fill)
     monkeypatch.setattr(hint, "fill", fill)
-    monkeypatch.setattr(hint, "chat", Mock(side_effect=[
-        '{"status":"ok","issue_id":"boundary","relevant_region":"line 5"}',
-        '{"status":"ok","hint":"Hãy kiểm tra điều kiện biên."}',
-    ]))
+    monkeypatch.setattr(
+        hint,
+        "chat",
+        Mock(
+            side_effect=[
+                '{"status":"ok","issue_id":"boundary","relevant_region":"line 5"}',
+                '{"status":"ok","hint":"Hãy kiểm tra điều kiện biên."}',
+            ]
+        ),
+    )
     user = SimpleNamespace(id="student", consent_training=False)
-    problem = SimpleNamespace(id="test", title_vi="Bài mẫu", title_en="", statement={},
-                              samples=[], time_limit_ms=1000, memory_limit_mb=256)
+    problem = SimpleNamespace(
+        id="test",
+        title_vi="Bài mẫu",
+        title_en="",
+        statement={},
+        samples=[],
+        time_limit_ms=1000,
+        memory_limit_mb=256,
+    )
 
     def run(quality, *, explicit=True, code=CODE, submitted_code=CODE):
         stored = SimpleNamespace(quality=quality, source=submitted_code)
@@ -55,8 +67,11 @@ def generate(monkeypatch):
         payloads = {call.args[0]: call.kwargs for call in fill.call_args_list}
         assert payloads["diagnose_user.txt"]["evidence_or_null"].encode() == BASE_EVIDENCE.encode()
         assert payloads["hint_user.txt"]["level"] == "L1"
-        assert payloads["hint_user.txt"]["issue_id_and_relevant_region_without_a_repair"] == "boundary: line 5"
+        assert (
+            payloads["hint_user.txt"]["issue_id_and_relevant_region_without_a_repair"] == "boundary: line 5"
+        )
         return payloads["hint_user.txt"]["evidence_or_null"], meta
+
     return run
 
 
@@ -84,8 +99,9 @@ def test_context_is_appended_only_to_hint_prompt(monkeypatch, generate, explicit
 
 def test_manual_hint_matches_after_normalizing_trailing_whitespace(monkeypatch, generate):
     monkeypatch.setenv("OJ_M3_QUALITY_CONTEXT", "1")
-    ev, meta = generate(QUALITY, explicit=False, code=f"{CODE}\nprint(2)",
-                        submitted_code=f"{CODE}  \r\nprint(2)\t\r\n  \r\n")
+    ev, meta = generate(
+        QUALITY, explicit=False, code=f"{CODE}\nprint(2)", submitted_code=f"{CODE}  \r\nprint(2)\t\r\n  \r\n"
+    )
     assert ev == BASE_EVIDENCE + "\n\n" + QUALITY_BLOCK
     assert meta["quality_context"] is True
 
@@ -96,7 +112,11 @@ def test_changed_code_skips_quality_without_changing_evidence(monkeypatch, gener
     monkeypatch.setenv("OJ_M3_QUALITY_CONTEXT", "1")
     ev, meta = generate(QUALITY, explicit=explicit, code=editor_code)
     assert ev.encode() == BASE_EVIDENCE.encode()
-    assert (meta["quality_context"], meta["quality_items"], meta["quality_skipped"]) == (False, 0, "code_changed")
+    assert (meta["quality_context"], meta["quality_items"], meta["quality_skipped"]) == (
+        False,
+        0,
+        "code_changed",
+    )
 
 
 @pytest.mark.parametrize("quality", [None, {"B1": {"level": 4}, "B2": {"level": 3}}])

@@ -1,8 +1,15 @@
 """Gọi máy chấm testgen. Chạy thử dùng /evaluate (đồng bộ, có stdout); nộp bài dùng /operations (hàng đợi)."""
 
-import json, time, threading, queue, logging, urllib.request, urllib.error
-from .config import TESTGEN_URL, judge_key, JUDGE_WORKERS
+import json
+import logging
+import queue
+import threading
+import time
+import urllib.error
+import urllib.request
+
 from . import db
+from .config import JUDGE_WORKERS, TESTGEN_URL, judge_key
 
 log = logging.getLogger("oj.judge")
 LANGS = {"cpp17": "C++17", "cpp20": "C++20", "c": "C", "python3": "Python 3", "java": "Java"}

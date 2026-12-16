@@ -4,12 +4,16 @@ Cuộc thi: danh sách đang diễn ra / sắp tới / đã kết thúc, đăng 
 nộp bài trong giờ thi gắn contest_id, bảng xếp hạng ICPC (số bài + phạt) hoặc IOI (điểm theo test, lấy lần cao nhất).
 """
 
-import re, time
+import re
+import time
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func
+
 from . import db, judge, learner, limits
-from .main import current_user, opt_user, _sub, SubmitReq
+from .auth import current_user, opt_user
+from .submission import SubmitReq, _sub
 
 router = APIRouter(tags=["contests"])
 PENALTY_MIN = 20

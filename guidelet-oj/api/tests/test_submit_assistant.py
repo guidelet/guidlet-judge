@@ -1,7 +1,7 @@
-import json
 from unittest.mock import Mock, patch
 
 from test_submission_feedback import MODEL_ID, SubmissionFixture
+
 from oj import admin, agent, db, feedback, hint, hint_routing, main, quality
 
 actual_submission_wording = agent.submission_wording

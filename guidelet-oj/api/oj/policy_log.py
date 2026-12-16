@@ -8,10 +8,12 @@ Theo docs/rl1_policy_service_integration.md của guidelet-experiments:
 Log append-only, tách khỏi CSDL: data/rl1_policy_decisions.jsonl.
 """
 
-import json, math, time, threading
-from datetime import datetime, timezone
-from .config import DATA
+import json
+import threading
+from datetime import UTC, datetime
+
 from . import db, learner
+from .config import DATA
 
 LOG = DATA / "rl1_policy_decisions.jsonl"
 POLICY_VERSION = "rl1-gd5-v1"
@@ -46,7 +48,7 @@ def _context(s, user_id, problem_id):
 
 def _base(user, problem, origin, ctx):
     return {
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "timestamp_utc": datetime.now(UTC).isoformat(),
         "learner_id": user.anon_id,
         "problem_id": problem.slug,
         "request_origin": origin,

@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import test_submit_assistant as existing
 from test_submission_feedback import SubmissionFixture
+
 from oj import agent, approach, db, hint, hint_routing, policy_log, scales
 
 extract = scales.extract

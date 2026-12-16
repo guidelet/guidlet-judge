@@ -1,11 +1,15 @@
 """Trợ lý ở trang chủ: hỏi đáp giải thuật, tìm bài, lộ trình, chạy code, chuyển sang tạo đề.
 Cùng harness với trợ lý trong trang làm bài (policy Ollama, tool, guard, trajectory)."""
 
-import json, re, secrets, time, urllib.parse
-from sqlalchemy import func
-from .config import MODEL
+import json
+import re
+import secrets
+import time
+from pathlib import Path
+
 from . import db, judge
-from .agent import _chat, _short, guard_answer, TRAJ
+from .agent import TRAJ, _chat, _short, guard_answer
+from .config import MODEL, RAG_SOURCE
 
 TOOLS = [
     {
@@ -476,13 +480,8 @@ def title_for(msg):
 _PASS = {}
 
 
-def rag_source():
-    import os
-    from pathlib import Path
-
-    return (
-        Path(os.environ.get("OJ_HOME", Path.home() / "guidelet-oj")) / "data/rag/source/cpalgo_chunks.jsonl"
-    )
+def rag_source() -> Path:
+    return RAG_SOURCE
 
 
 def passage(key, n=1400):

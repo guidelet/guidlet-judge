@@ -5,10 +5,15 @@ Quy trình giống lúc đánh giá M2: (1) chạy code trên ví dụ để có
 Model M2 chạy trên A6000 (vLLM + LoRA), gpu3 gọi qua đường hầm SSH 127.0.0.1:8111/8112; điều khiển nạp model qua :8113.
 """
 
-import json, logging, os, threading, time, urllib.request
+import json
+import logging
+import threading
+import time
+import urllib.request
 from pathlib import Path
-from .config import OLLAMA_URL, MODEL
+
 from . import db, judge, xai
+from .config import DATA, MODEL, OLLAMA_URL, env_flag
 
 PROMPTS = Path(__file__).parent / "prompts" / "m2-pilot-v1"
 CTL = "http://127.0.0.1:8113"
@@ -33,8 +38,6 @@ LANG = {"cpp17": "C++", "cpp20": "C++", "c": "C", "python3": "Python 3", "java":
 def current():
     return db.get_setting("hint_model", "gemma4-cloud")
 
-
-from .config import DATA
 
 SWITCH_LOG = (
     DATA / "hint-switch.log"
@@ -250,7 +253,7 @@ def _normalize_quality_source(code):
 
 
 def _quality_evidence(user_id, problem_id, code, submission):
-    if os.environ.get("OJ_M3_QUALITY_CONTEXT", "0") != "1":
+    if not env_flag("OJ_M3_QUALITY_CONTEXT", "0"):
         return [], None
     if submission is None:
         with db.SessionLocal() as s:

@@ -1,12 +1,12 @@
 """Định tuyến câu hỏi trong chế độ Học."""
 
 import hashlib
-import os
 import re
 import time
 import unicodedata
 
 from . import db
+from .config import env_flag
 
 NO_BASIS = "Mình chưa đủ căn cứ để đưa gợi ý cho đoạn mã này."
 LOCKED = "Lời giải đang khóa. Hãy dùng nút “Lời giải” nếu bạn muốn mở."
@@ -48,7 +48,7 @@ def is_howto(message, route):
 
 
 def env_enabled():
-    return os.environ.get("OJ_TEXT_HINT_ROUTING", "1") == "1"
+    return env_flag("OJ_TEXT_HINT_ROUTING")
 
 
 def enabled():

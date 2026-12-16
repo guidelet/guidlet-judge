@@ -1,17 +1,16 @@
 """Ước lượng Barem v1.5, không dùng kết quả chấm để tính chất lượng."""
 
 import ast
-from collections import Counter, defaultdict
-from decimal import Decimal, InvalidOperation
 import io
 import json
-import os
-from pathlib import Path
 import re
 import tokenize
+from collections import Counter, defaultdict
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from . import db, hint
-from .config import MODEL, OLLAMA_URL
+from .config import MODEL, OLLAMA_URL, env_flag
 
 NOTICE = "Đây là ước lượng tự động, có thể sai; không dùng làm điểm chính thức."
 PROMPT = Path(__file__).parent / "prompts" / "quality_b1_b2.txt"
@@ -45,7 +44,7 @@ NUMBERS = re.compile(rf"(?<![\w.])(-?{NUMBER})(?:[lLfFuU]+)?(?:\s*\+\s*({NUMBER}
 
 
 def env_enabled():
-    return os.environ.get("OJ_QUALITY", "1") == "1"
+    return env_flag("OJ_QUALITY")
 
 
 def enabled():
@@ -444,11 +443,11 @@ def classify_presentation(source, language, problem=""):
 
 
 HARD_EXPRESSIONS = {
-    "nested_ternary": re.compile(r"\?.*\?|\bif\b.+\belse\b.+\bif\b.+\belse\b", re.S),
-    "comprehension": re.compile(r"[\[\{(](?=.*\bfor\b).*(?:\bfor\b.*\bfor\b|\bif\b.*\bif\b)", re.S),
-    "complex_lambda": re.compile(r"\blambda\b.*(?:\bif\b.+\belse\b|\bfor\b|\blambda\b)", re.S),
-    "logical_instead_of_if": re.compile(r"(?:\band\b|&&|\bor\b)\s*\w+\s*\(|=.+\band\b.+\bor\b", re.S),
-    "embedded_assignment": re.compile(r"[\[(][^\]()]*(?:\+\+|--|(?<![<>=!])=(?!=))", re.S),
+    "nested_ternary": re.compile(r"\?.*\?|\bif\b.+\belse\b.+\bif\b.+\belse\b", re.DOTALL),
+    "comprehension": re.compile(r"[\[\{(](?=.*\bfor\b).*(?:\bfor\b.*\bfor\b|\bif\b.*\bif\b)", re.DOTALL),
+    "complex_lambda": re.compile(r"\blambda\b.*(?:\bif\b.+\belse\b|\bfor\b|\blambda\b)", re.DOTALL),
+    "logical_instead_of_if": re.compile(r"(?:\band\b|&&|\bor\b)\s*\w+\s*\(|=.+\band\b.+\bor\b", re.DOTALL),
+    "embedded_assignment": re.compile(r"[\[(][^\]()]*(?:\+\+|--|(?<![<>=!])=(?!=))", re.DOTALL),
 }
 
 

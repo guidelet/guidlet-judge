@@ -1,10 +1,15 @@
 """Trợ lý v0: harness mỏng quanh Ollama (OpenAI-compatible) với tool chạy code và so với lời giải tham chiếu.
 Policy = model trên Ollama; Environment = các tool dưới đây; Guard = luật theo chế độ. Mỗi lượt ghi trajectory."""
 
-import json, re, time, random, secrets, urllib.request, logging
-from pathlib import Path
-from .config import OLLAMA_URL, MODEL, DATA
+import json
+import logging
+import re
+import secrets
+import time
+import urllib.request
+
 from . import db, judge
+from .config import DATA, MODEL, OLLAMA_URL
 
 log = logging.getLogger("oj.agent")
 TRAJ = DATA / "trajectories"
@@ -262,7 +267,7 @@ class Env:
 
     def search_knowledge(self, query):
         from . import rag
-        from .home_agent import rag_source, passage
+        from .home_agent import passage
 
         hits = rag.knowledge(query, k=4)
         if not hits:
@@ -314,7 +319,7 @@ class Env:
             return {"error": str(e)[:300]}
 
 
-CODE_BLOCK = re.compile(r"```[\w+]*\n(.*?)```", re.S)
+CODE_BLOCK = re.compile(r"```[\w+]*\n(.*?)```", re.DOTALL)
 
 
 def guard_answer(text, mode, level):

@@ -4,7 +4,6 @@ import concurrent.futures
 import json
 import logging
 import math
-import os
 import re
 import threading
 import time
@@ -15,6 +14,7 @@ from contextlib import contextmanager
 from fastapi import HTTPException
 
 from . import db, limits
+from .config import env_flag
 
 SCORE_TIMEOUT = 20
 REWRITE_TIMEOUT = 5
@@ -36,8 +36,8 @@ REWRITE = (
     "gây ra, lý do. Chỉ trả về đoạn văn."
 )
 LEVELS = ("nhiều nhất", "vừa", "ít", "chưa thấy ảnh hưởng")
-FORBIDDEN = re.compile(r"\b(vì|do|nên|bởi|nguyên nhân|dẫn đến|gây ra|lý do)\b", re.I)
-ASCII_RUN = re.compile(r"(?<!\w)[a-z]+(?:[ \t]+[a-z]+){3,}(?!\w)", re.I)
+FORBIDDEN = re.compile(r"\b(vì|do|nên|bởi|nguyên nhân|dẫn đến|gây ra|lý do)\b", re.IGNORECASE)
+ASCII_RUN = re.compile(r"(?<!\w)[a-z]+(?:[ \t]+[a-z]+){3,}(?!\w)", re.IGNORECASE)
 ID = re.compile(r"(\d{4}-\d{2}-\d{2})\.(trj_[a-f0-9]+)")
 log = logging.getLogger(__name__)
 _admission = threading.Lock()
@@ -47,7 +47,7 @@ _hint_epoch = 0
 
 
 def env_enabled():
-    return os.environ.get("OJ_XAI_EXPLAIN", "0") == "1"
+    return env_flag("OJ_XAI_EXPLAIN", "0")
 
 
 def enabled():
@@ -78,13 +78,13 @@ def _yield_to_hints(epoch):
 def prompt(system, template, fields, group=None):
     if group:
         for tag in GROUPS[group]:
-            template = re.sub(rf"<{tag}>.*?</{tag}>\s*", "", template, flags=re.S)
+            template = re.sub(rf"<{tag}>.*?</{tag}>\s*", "", template, flags=re.DOTALL)
         if group == "Chẩn đoán":
             template = re.sub(
                 r"Use the diagnostic record.*?If the diagnosis remains uncertain, abstain\.\s*",
                 "",
                 template,
-                flags=re.S,
+                flags=re.DOTALL,
             )
     for key, value in fields.items():
         template = template.replace("{{" + key + "}}", value)

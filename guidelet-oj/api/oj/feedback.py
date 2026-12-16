@@ -1,7 +1,6 @@
 """Phản hồi sau khi chấm, qua một worker riêng."""
 
 import logging
-import os
 import queue
 import threading
 import time
@@ -9,6 +8,7 @@ import time
 from sqlalchemy import or_
 
 from . import agent, db, hint, hint_routing, learner, quality, scales
+from .config import env_flag
 
 log = logging.getLogger(__name__)
 FAIL = {"WA", "TLE", "MLE", "RE"}
@@ -18,7 +18,7 @@ _started = False
 
 
 def enabled():
-    return os.environ.get("OJ_AUTO_FEEDBACK", "1") == "1" and db.get_setting("auto_feedback", "1") == "1"
+    return env_flag("OJ_AUTO_FEEDBACK") and db.get_setting("auto_feedback", "1") == "1"
 
 
 def result(status, *, created_at=None, text=None, meta=None):

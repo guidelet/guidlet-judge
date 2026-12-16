@@ -1,19 +1,37 @@
 """Khu quản trị: chỉ tài khoản ADMIN. Mọi thao tác thay đổi đều ghi vào audit_log."""
 
-import json, os, secrets, time, urllib.request
+import json
+import logging
+import os
+import secrets
+import time
+import urllib.request
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func
-from .config import DATA, TESTGEN_URL, OLLAMA_URL, MODEL
-from . import db, judge, build, rag, feedback, hint_routing, quality, approach, xai
-from .main import current_user, _hash, _sub
+
+from . import approach, build, db, feedback, hint_routing, judge, quality, rag, xai
+from .auth import _hash, current_user
+from .config import DATA, MODEL, OLLAMA_URL, TESTGEN_URL, env_flag
+from .static_files import resolve_inside
+from .submission import _sub
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 ASIDE = DATA / "aside"
 ASIDE.mkdir(parents=True, exist_ok=True)
+
+
+def _aside_file(name: str) -> Path:
+    if "/" in name or "\\" in name:
+        raise HTTPException(422, "Tên bản sao lưu không hợp lệ")
+    path = resolve_inside(ASIDE, name)
+    if path is None:
+        raise HTTPException(422, "Tên bản sao lưu không hợp lệ")
+    return path
 
 
 def admin(u=Depends(current_user)):
@@ -33,7 +51,8 @@ def _ping(url, timeout=4):
     try:
         with urllib.request.urlopen(url, timeout=timeout) as r:
             ok = r.status < 400
-    except Exception as e:
+    except (OSError, ValueError) as e:
+        logging.getLogger(__name__).warning("Kiểm tra dịch vụ phụ thuộc thất bại: %s", type(e).__name__)
         return {"ok": False, "error": str(e)[:120]}
     return {"ok": ok, "ms": int((time.time() - t) * 1000)}
 
@@ -349,9 +368,8 @@ def delete_test(slug: str, ordinal: int, u=Depends(admin)):
         t = s.query(db.Testcase).filter_by(problem_id=p.id, ordinal=ordinal).first()
         if not t:
             raise HTTPException(404, "Không có test này")
-        (ASIDE / f"test-{slug}-{ordinal}-{int(time.time())}.json").write_text(
-            json.dumps({"input": t.input_text, "output": t.expected_output})
-        )
+        aside = _aside_file(f"test-{slug}-{ordinal}-{int(time.time())}.json")
+        aside.write_text(json.dumps({"input": t.input_text, "output": t.expected_output}))
         s.delete(t)
         s.flush()
         for k, x in enumerate(
@@ -448,7 +466,8 @@ def archive_problem(slug: str, u=Depends(admin)):
         ]
         dump = {c.name: getattr(p, c.name) for c in db.Problem.__table__.columns}
         dump["tests"] = tests
-        (ASIDE / f"problem-{slug}-{int(time.time())}.json").write_text(json.dumps(dump, ensure_ascii=False))
+        aside = _aside_file(f"problem-{slug}-{int(time.time())}.json")
+        aside.write_text(json.dumps(dump, ensure_ascii=False))
         p.visibility = "hidden"
         s.commit()
         rag.index_problem_async(p.id)
@@ -641,7 +660,7 @@ def get_hint_stats(u=Depends(admin)):
 
 @router.get("/auto-feedback")
 def get_auto_feedback(u=Depends(admin)):
-    return {"enabled": feedback.enabled(), "env_enabled": os.environ.get("OJ_AUTO_FEEDBACK", "1") == "1"}
+    return {"enabled": feedback.enabled(), "env_enabled": env_flag("OJ_AUTO_FEEDBACK")}
 
 
 class FeedbackToggle(BaseModel):
@@ -704,9 +723,10 @@ def pick_hint_model(r: HintPick, u=Depends(admin)):
     try:
         st = hint.select(r.model, u.username)
     except ValueError as e:
-        raise HTTPException(422, str(e))
-    except Exception as e:
-        raise HTTPException(503, f"Đã lưu lựa chọn nhưng chưa điều khiển được A6000: {str(e)[:120]}")
+        raise HTTPException(422, str(e)) from e
+    except (OSError, RuntimeError, TypeError, KeyError) as e:
+        logging.getLogger(__name__).exception("Không điều khiển được model A6000")
+        raise HTTPException(503, f"Đã lưu lựa chọn nhưng chưa điều khiển được A6000: {str(e)[:120]}") from e
     audit(u, "hint_model.select", r.model)
     return st
 

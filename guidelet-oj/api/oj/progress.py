@@ -1,9 +1,12 @@
 """Tiến độ dựng đề: đọc build.log (pipeline e2e) và pipeline.log của job testgen để ước lượng % và bước hiện tại."""
 
-import re, time
+import re
+import time
 from datetime import datetime
 from pathlib import Path
+
 from .build import BUILDS
+from .static_files import resolve_inside, resolve_static
 
 TESTGEN_JOBS = Path.home() / "testgen-hyb" / "output" / "api" / "jobs"
 # (từ khoá trong pipeline.log của testgen, %, nhãn hiển thị) theo thứ tự xuất hiện
@@ -23,7 +26,9 @@ STAGES = {
 }
 
 
-def _tail(path, n=200):
+def _tail(path: Path | None, n: int = 200) -> list[str]:
+    if path is None:
+        return []
     try:
         return path.read_text(errors="replace").splitlines()[-n:]
     except OSError:
@@ -31,15 +36,15 @@ def _tail(path, n=200):
 
 
 def progress(slug: str, status: str) -> dict:
-    out = BUILDS / slug
-    lines = _tail(out / "build.log", 400)
+    build_log = resolve_static(BUILDS, f"{slug}/build.log")
+    lines = _tail(build_log, 400)
     res = {"status": status, "pct": 0, "stage": None, "step": None, "elapsed_s": None, "log": []}
-    if not lines:
+    if build_log is None or not lines:
         return res
     m0 = re.match(r"\[(\d\d:\d\d:\d\d)\]", lines[0])
     if m0 and status == "building":
         t = datetime.combine(
-            datetime.fromtimestamp((out / "build.log").stat().st_ctime).date(),
+            datetime.fromtimestamp(build_log.stat().st_ctime).date(),
             datetime.strptime(m0.group(1), "%H:%M:%S").time(),
         )
         res["elapsed_s"] = max(0, int(time.time() - t.timestamp()))
@@ -60,8 +65,10 @@ def progress(slug: str, status: str) -> dict:
     lo, hi, name = STAGES[stage]
     pct, step = lo, None
     if stage == 1 and job:
-        for p in (TESTGEN_JOBS / job / "tasks").glob("*/pipeline.log"):
-            for ln in _tail(p, 600):
+        tasks = resolve_inside(TESTGEN_JOBS, f"{job}/tasks")
+        for p in tasks.glob("*/pipeline.log") if tasks is not None else ():
+            safe_log = resolve_static(TESTGEN_JOBS, str(p.relative_to(TESTGEN_JOBS.resolve())))
+            for ln in _tail(safe_log, 600):
                 if "— bắt đầu" not in ln:
                     continue
                 for key, val, label in TG_STEPS:

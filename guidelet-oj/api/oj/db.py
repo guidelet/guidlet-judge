@@ -1,6 +1,10 @@
-import json, secrets, threading, time
-from sqlalchemy import create_engine, String, Integer, Text, Boolean, Float, ForeignKey, JSON, Index, event
+import secrets
+import threading
+import time
+
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
 from .config import DB_URL
 
 engine = create_engine(

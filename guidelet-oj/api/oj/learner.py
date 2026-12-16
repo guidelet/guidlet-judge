@@ -11,10 +11,14 @@ Codeforces (giả định, ghi rõ) rồi cập nhật bằng lần nộp đầu
 Chọn bài kế tiếp: vùng P(AC) mục tiêu + khám phá ε, ghi log quyết định kèm propensity để sau này học chính sách (bandit/RL).
 """
 
-import json, math, random, time
+import json
+import math
+import random
+import time
 from dataclasses import dataclass
-from .config import DATA
+
 from . import db
+from .config import DATA
 
 P = dict(
     intercept=0.337609409509109,

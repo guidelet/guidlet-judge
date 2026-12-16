@@ -6,8 +6,10 @@ After=network-online.target
 WorkingDirectory=%h/guidelet-oj/api
 Environment=OJ_HOME=%h/guidelet-oj
 Environment=OJ_JUDGE_WORKERS=2
+Environment=OJ_TRUST_CF_HEADER=1
+EnvironmentFile=%h/guidelet-oj/oj.env
 Environment=PIPELINE_JUDGE_MAX_CASE_CHARS=8000000
-ExecStart=%h/guidelet-oj/.venv/bin/python -m uvicorn oj.main:app --host 127.0.0.1 --port 8100 --proxy-headers
+ExecStart=%h/guidelet-oj/.venv/bin/python -m uvicorn oj.main:app --host 127.0.0.1 --port 8100 --no-proxy-headers
 Restart=on-failure
 RestartSec=3
 

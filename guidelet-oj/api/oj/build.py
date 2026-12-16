@@ -1,9 +1,17 @@
 """Dựng đề người dùng tạo: gọi pipeline e2e (testgen → codegen → chấm) rồi nạp test + lời giải AC vào CSDL."""
 
-import json, subprocess, threading, time, logging, sys
+import json
+import logging
+import subprocess
+import sys
+import threading
 from pathlib import Path
-from .config import DATA
+
+from sqlalchemy.exc import SQLAlchemyError
+
 from . import db
+from .config import DATA
+from .static_files import resolve_inside, resolve_static
 
 log = logging.getLogger("oj.build")
 PIPELINE = Path.home() / "e2e-pipeline" / "pipeline.py"
@@ -25,17 +33,21 @@ def statement_md(p: db.Problem) -> str:
     return s
 
 
-def sample_hint(out, samples):
+def sample_hint(out: Path, samples: list[dict[str, str]]) -> str:
     """Chạy một lời giải tự sinh trên ví dụ để chỉ ra ví dụ nào có vẻ sai."""
     from . import judge
 
     try:
-        sols = sorted((out / "run" / "solutions").glob("*.cpp"))
+        solutions = resolve_inside(out, "run/solutions")
+        sols = sorted(solutions.glob("*.cpp")) if solutions is not None else []
         if not sols or not samples:
+            return ""
+        source = resolve_static(out, sols[0].relative_to(out).as_posix())
+        if source is None:
             return ""
         r = judge.evaluate(
             "cpp17",
-            sols[0].read_text(),
+            source.read_text(),
             [(str(i), x["input"], x["output"]) for i, x in enumerate(samples)],
             3000,
             256,
@@ -49,11 +61,12 @@ def sample_hint(out, samples):
                     % (i + 1, samples[i]["output"].strip()[:40], (x.get("stdout") or "").strip()[:40])
                 )
         return ("Có thể ví dụ sai (" + "; ".join(diffs) + ").") if diffs else ""
-    except Exception:
+    except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError):
+        log.exception("Không kiểm tra được ví dụ lúc dựng đề")
         return ""
 
 
-def _set(pid, **kw):
+def _set(pid: str, **kw: object) -> None:
     with db.SessionLocal() as s:
         p = s.get(db.Problem, pid)
         for k, v in kw.items():
@@ -61,38 +74,49 @@ def _set(pid, **kw):
         s.commit()
 
 
-def build(pid):
+def build(pid: str) -> None:
     with db.SessionLocal() as s:
         p = s.get(db.Problem, pid)
         md = statement_md(p)
         slug = p.slug
         tl, ml = p.time_limit_ms, p.memory_limit_mb
-    out = BUILDS / slug
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "statement.md").write_text(md)
-    _set(pid, status="building", status_note="Đang sinh test và lời giải tham chiếu (khoảng 3–8 phút)")
-    cmd = [
-        sys.executable,
-        str(PIPELINE),
-        "--statement",
-        str(out / "statement.md"),
-        "--problem-id",
-        slug.lower(),
-        "--out",
-        str(out / "run"),
-        "--time-limit-ms",
-        str(tl),
-        "--memory-limit-mb",
-        str(ml),
-        "--approaches",
-        "2",
-        "--codegen-rounds",
-        "2",
-    ]
-    with open(out / "build.log", "w") as lf:
-        rc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT).returncode
+    rc: int | str = "chưa chạy"
     try:
-        st = json.loads((out / "run" / "state.json").read_text())
+        out = resolve_inside(BUILDS, slug)
+        if out is None:
+            raise ValueError("Thư mục dựng đề không hợp lệ")
+        statement = resolve_inside(out, "statement.md")
+        run_dir = resolve_inside(out, "run")
+        build_log = resolve_inside(out, "build.log")
+        if statement is None or run_dir is None or build_log is None:
+            raise ValueError("Đường dẫn pipeline dựng đề không hợp lệ")
+        out.mkdir(parents=True, exist_ok=True)
+        statement.write_text(md)
+        _set(pid, status="building", status_note="Đang sinh test và lời giải tham chiếu (khoảng 3–8 phút)")
+        cmd = [
+            sys.executable,
+            str(PIPELINE),
+            "--statement",
+            str(statement),
+            "--problem-id",
+            slug.lower(),
+            "--out",
+            str(run_dir),
+            "--time-limit-ms",
+            str(tl),
+            "--memory-limit-mb",
+            str(ml),
+            "--approaches",
+            "2",
+            "--codegen-rounds",
+            "2",
+        ]
+        with build_log.open("w") as log_file:
+            rc = subprocess.run(cmd, stdout=log_file, stderr=subprocess.STDOUT).returncode
+        state_file = resolve_static(run_dir, "state.json")
+        if state_file is None:
+            raise ValueError("Không tìm thấy trạng thái pipeline dựng đề hợp lệ")
+        st = json.loads(state_file.read_text())
         tests = (st.get("testgen") or {}).get("tests") or []
         ac = next((f for f, r in (st.get("judge_solutions") or {}).items() if r.get("verdict") == "AC"), None)
         if not tests:
@@ -108,7 +132,10 @@ def build(pid):
             p = s.get(db.Problem, pid)
             p.n_tests = len(tests)
             if ac:
-                p.ref_source = (out / "run" / ac).read_text()
+                source = resolve_static(run_dir, ac)
+                if source is None:
+                    raise ValueError("Tệp lời giải tham chiếu không hợp lệ")
+                p.ref_source = source.read_text()
                 p.ref_language = "cpp17" if ac.endswith(".cpp") else "python3"
             if ac:
                 p.status = "ready"
@@ -124,7 +151,7 @@ def build(pid):
         from . import rag
 
         rag.index_problem_async(pid)
-    except Exception as e:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, SQLAlchemyError) as e:
         log.exception("build %s", slug)
         _set(
             pid,
@@ -133,5 +160,5 @@ def build(pid):
         )
 
 
-def start(pid):
+def start(pid: str) -> None:
     threading.Thread(target=build, args=(pid,), daemon=True, name=f"build-{pid}").start()

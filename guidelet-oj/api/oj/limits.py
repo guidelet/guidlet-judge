@@ -1,8 +1,13 @@
 """Giới hạn tần suất trong bộ nhớ (một tiến trình). Khi vượt, trả 429 kèm số phút cần chờ."""
 
-import math, threading, time
+import math
+import threading
+import time
 from collections import defaultdict, deque
+
 from fastapi import HTTPException, Request
+
+from .config import trust_cf_header
 
 _lock = threading.Lock()
 _hits: dict = defaultdict(deque)
@@ -37,5 +42,7 @@ def hit(rule, key):
         q.append(now)
 
 
-def client_ip(request: Request):
-    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
+def client_ip(request: Request) -> str:
+    if trust_cf_header() and (forwarded := request.headers.get("cf-connecting-ip")):
+        return forwarded
+    return request.client.host if request.client else "?"

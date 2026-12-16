@@ -1,14 +1,13 @@
 """Hướng giải theo bậc, dùng dữ liệu bài và hồ sơ Thang A."""
 
 import json
-import os
 import re
 import time
 import unicodedata
 from difflib import SequenceMatcher
 
 from . import agent, db, hint, quality, scales
-from .config import MODEL, OLLAMA_URL
+from .config import MODEL, OLLAMA_URL, env_flag
 
 DECLARATION = re.compile(
     r"^(?:#\s*include\b.*|import\b.*|from\s+\S+\s+import\b.*|using\s+namespace\b.*|"
@@ -67,7 +66,7 @@ _H1_FORMULA = re.compile(
     r"\b(?:[a-z]|\d+)\s*(?:\*\*|[\^*×÷+%])\s*\{?\s*(?:[a-z]|\d+)\b"
     r"|\b[a-z]\s*(?:_\{?\w+|\[\s*[a-z0-9]+\s*\])"
     r"|\b\d+(?:\s*[,;]\s*\d+){2,}\b",
-    re.I,
+    re.IGNORECASE,
 )
 _INTEGER = re.compile(r"(?<![\w.])\d+(?!\w|\.\d)")
 
@@ -91,7 +90,7 @@ def h1_leak(text, reference, statement):
 
 
 def env_enabled():
-    return os.environ.get("OJ_APPROACH_HINT", "1") == "1"
+    return env_flag("OJ_APPROACH_HINT")
 
 
 def enabled():
@@ -123,7 +122,7 @@ def protected(text, reference):
     if (
         agent.GROUNDED_BLOCK.search(text)
         or agent.INDENTED_BLOCK.search(text)
-        or re.search(r"<(?:pre|code)\b", text, re.I)
+        or re.search(r"<(?:pre|code)\b", text, re.IGNORECASE)
         or obvious_code
     ):
         return agent.SHORT_CODE_NOTICE

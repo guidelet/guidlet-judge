@@ -1,10 +1,15 @@
 """Client gọi service guidelet-rag (127.0.0.1:8120). Lỗi RAG không làm hỏng chức năng chính: trả rỗng và ghi log."""
 
-import json, logging, os, threading, urllib.request
+import json
+import logging
+import threading
+import urllib.request
+
 from . import db
+from .config import RAG_URL as URL
 
 log = logging.getLogger("oj.rag")
-URL = os.environ.get("OJ_RAG_URL", "http://127.0.0.1:8120")
+
 CPALGO = "https://cp-algorithms.com/"
 
 
@@ -94,7 +99,7 @@ def index_problem_async(pid):
 
 
 def index_knowledge(path):
-    rows = [json.loads(l) for l in open(path)]
+    rows = [json.loads(line) for line in open(path)]
     items = [
         {
             "key": r["chunk_id"],

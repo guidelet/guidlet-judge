@@ -5,7 +5,6 @@ import pytest
 
 from oj import hint
 
-
 BASE_EVIDENCE = "[E1] sample 1: AC\n\n[S] latest submission: WA, passed 3/4 tests\n"
 MODEL = "m2-hint-sealion-27b"
 CODE = "print('student source')"

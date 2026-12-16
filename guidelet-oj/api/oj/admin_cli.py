@@ -5,9 +5,12 @@
   guidelet-oj admin create <tên>      # tạo tài khoản ADMIN mới, hỏi mật khẩu (không hiện)
 Mật khẩu không bao giờ được in ra hay ghi vào log."""
 
-import getpass, sys, time
+import getpass
+import sys
+import time
+
 from . import db
-from .main import _hash
+from .auth import _hash
 
 
 def main(argv):

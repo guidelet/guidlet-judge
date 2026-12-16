@@ -9,8 +9,7 @@ from unittest.mock import Mock, patch
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
-from oj import main
-from oj import admin, agent, db, feedback, hint, judge, learner, policy_log, quality, scales
+from oj import admin, agent, db, feedback, hint, judge, learner, main, policy_log, quality, scales
 
 MODEL_ID = "m2-hint-sealion-27b"
 

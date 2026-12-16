@@ -1,31 +1,67 @@
-import hashlib, hmac, json, os, queue, secrets, threading, time, logging, urllib.request
-from fastapi import FastAPI, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
+import hashlib
+import hmac
+import json
+import logging
+import queue
+import secrets
+import threading
+import time
+import urllib.request
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
-from pydantic_core import PydanticCustomError
+from pydantic import BaseModel, Field
 from sqlalchemy import func
-from .config import STATIC_DIR, OLLAMA_URL, MODEL
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
+
 from . import (
-    db,
-    judge,
     agent,
-    build,
-    home_agent,
-    rag,
-    limits,
-    learner,
-    hint,
-    feedback,
-    hint_routing,
     approach,
+    build,
+    db,
+    feedback,
+    hint,
+    hint_routing,
+    home_agent,
+    judge,
+    learner,
+    limits,
+    rag,
     scales,
     xai,
 )
+from .auth import COOKIE, _check, _hash, _me, current_user, opt_user
+from .config import MODEL, OLLAMA_URL, STATIC_DIR, judge_key
+from .static_files import resolve_inside, resolve_static
+from .submission import SubmitReq, _sub
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+
+
+def _startup() -> None:
+    judge_key()
+    db.init_db()
+    feedback.start()
+    judge.start_workers()
+    hint.start_log_sync()
+    # đề đang dựng dở khi service khởi động lại: dựng tiếp (pipeline tự nối từ state.json)
+    with db.SessionLocal() as s:
+        for p in s.query(db.Problem).filter_by(status="building").all():
+            build.start(p.id)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    await run_in_threadpool(_startup)
+    yield
+
+
 app = FastAPI(
-    title="Guidelet OJ", docs_url=None, redoc_url=None, openapi_url=None
+    title="Guidelet OJ", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
 )  # công khai: tắt trang tài liệu API
 
 
@@ -39,52 +75,6 @@ async def security_headers(request: Request, call_next):
     if request.headers.get("x-forwarded-proto") == "https":
         resp.headers.setdefault("Strict-Transport-Security", "max-age=15552000")
     return resp
-
-
-COOKIE = "oj_session"
-
-
-@app.on_event("startup")
-def _startup():
-    db.init_db()
-    feedback.start()
-    judge.start_workers()
-    from . import hint
-
-    hint.start_log_sync()
-    # đề đang dựng dở khi service khởi động lại: dựng tiếp (pipeline tự nối từ state.json)
-    with db.SessionLocal() as s:
-        for p in s.query(db.Problem).filter_by(status="building").all():
-            build.start(p.id)
-
-
-# ---------- auth ----------
-def _hash(pw, salt=None):
-    salt = salt or secrets.token_hex(16)
-    return f"pbkdf2${salt}${hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), 200_000).hex()}"
-
-
-def _check(pw, h):
-    _, salt, _ = h.split("$")
-    return hmac.compare_digest(_hash(pw, salt), h)
-
-
-def current_user(request: Request, required=True):
-    tok = request.cookies.get(COOKIE)
-    if tok:
-        with db.SessionLocal() as s:
-            se = s.get(db.Session, hashlib.sha256(tok.encode()).hexdigest())
-            if se and se.expires_at > time.time():
-                u = s.get(db.User, se.user_id)
-                if u and u.active:
-                    return u
-    if required:
-        raise HTTPException(401, "Bạn cần đăng nhập")
-    return None
-
-
-def opt_user(request: Request):
-    return current_user(request, required=False)
 
 
 class Cred(BaseModel):
@@ -110,20 +100,6 @@ def _login(resp, uid, request=None):
     resp.set_cookie(COOKIE, tok, max_age=30 * 86400, httponly=True, samesite="lax", secure=https)
 
 
-def _me(u):
-    return {
-        "id": u.id,
-        "username": u.username,
-        "display_name": u.display_name or u.username,
-        "consent_training": u.consent_training,
-        "role": u.role,
-        "must_change_password": u.must_change_password,
-        "avatar": u.avatar,
-        "bio": u.bio or "",
-        "name_next_change_at": (u.name_changed_at or 0) + 7 * 86400 if u.name_changed_at else 0,
-    }
-
-
 @app.post("/api/auth/register")
 def register(c: Cred, resp: Response, request: Request):
     limits.hit("register", limits.client_ip(request))
@@ -137,7 +113,7 @@ def register(c: Cred, resp: Response, request: Request):
     with db.SessionLocal() as s:
         if s.query(db.User).filter(func.lower(db.User.username) == c.username.lower()).first():
             raise HTTPException(409, "Tên đăng nhập đã có người dùng")
-        from .profile import clean_name, check_name
+        from .profile import check_name, clean_name
 
         dn = clean_name(c.display_name) or c.username
         if dn != c.username:
@@ -336,12 +312,12 @@ def _in_started_contest(s, p):
         .join(db.Contest, db.Contest.id == db.ContestProblem.contest_id)
         .filter(
             db.ContestProblem.problem_id == p.id,
-            db.Contest.is_public == True,
+            db.Contest.is_public.is_(True),
             db.Contest.start_at <= time.time(),
         )
         .first()
         is not None
-    )  # noqa: E712
+    )
 
 
 @app.get("/api/problems/{slug}/build-progress")
@@ -428,8 +404,9 @@ def run_code(slug: str, r: RunReq, u=Depends(current_user)):
         raise HTTPException(422, "Đề không có ví dụ; hãy nhập test tự tạo")
     try:
         res = judge.evaluate(r.language, r.source, tests, p.time_limit_ms, p.memory_limit_mb, p.checker)
-    except Exception as e:
-        raise HTTPException(503, f"Máy chấm đang bận hoặc lỗi: {e}")
+    except (OSError, RuntimeError, ValueError) as exc:
+        logging.exception("Không chạy được bài thử")
+        raise HTTPException(503, "Máy chấm đang bận hoặc lỗi") from exc
     if res.get("compileError"):
         return {"compile_error": res["compileError"][:4000], "results": []}
     out = []
@@ -448,42 +425,6 @@ def run_code(slug: str, r: RunReq, u=Depends(current_user)):
             }
         )
     return {"results": out}
-
-
-class SubmitReq(BaseModel):
-    language: str
-    source: str = Field(min_length=1, max_length=65536)
-
-    @field_validator("source", mode="before")
-    @classmethod
-    def require_source(cls, value):
-        if isinstance(value, str) and not value.strip():
-            raise PydanticCustomError(
-                "empty_source", "Chưa có mã để nộp. Hãy viết mã vào trình soạn thảo trước."
-            )
-        return value
-
-
-def _sub(x, with_source=False, title=None, slug=None):
-    d = {
-        "id": x.id,
-        "problem_slug": slug,
-        "problem_title": title,
-        "language": x.language,
-        "status": x.status,
-        "verdict": x.verdict,
-        "passed": x.passed,
-        "total": x.total,
-        "max_ms": x.max_ms,
-        "max_kb": x.max_kb,
-        "created_at": x.created_at,
-        "results": x.results,
-        "compile_error": x.compile_error,
-        "error": x.error,
-    }
-    if with_source:
-        d["source"] = x.source
-    return d
 
 
 @app.post("/api/problems/{slug}/submit")
@@ -555,7 +496,7 @@ def submission(sid: str, u=Depends(current_user)):
             out["learner"], out["learner_before"] = learner.level_summary(
                 x.user_id, submitted_at=x.created_at
             )
-        except Exception:
+        except (SQLAlchemyError, OSError, RuntimeError, ValueError, KeyError, TypeError):
             logging.exception("learner summary %s", sid)
     return out
 
@@ -564,16 +505,16 @@ def submission(sid: str, u=Depends(current_user)):
 @app.get("/api/layout/{page}")
 def get_layout(page: str, u=Depends(current_user)):
     with db.SessionLocal() as s:
-        l = s.get(db.Layout, (u.id, page))
-        return l.layout if l else None
+        layout = s.get(db.Layout, (u.id, page))
+        return layout.layout if layout else None
 
 
 @app.put("/api/layout/{page}")
 def put_layout(page: str, body: dict, u=Depends(current_user)):
     with db.SessionLocal() as s:
-        l = s.get(db.Layout, (u.id, page))
-        if l:
-            l.layout = body
+        layout = s.get(db.Layout, (u.id, page))
+        if layout:
+            layout.layout = body
         else:
             s.add(db.Layout(user_id=u.id, page=page, layout=body))
         s.commit()
@@ -688,8 +629,10 @@ def chat(slug: str, r: ChatReq, u=Depends(current_user)):
             threading.Thread(
                 target=policy_log.student_requested, args=(u.id, p.id, r.hint_level, mode), daemon=True
             ).start()
-    q: "queue.Queue" = queue.Queue()
-    emit = lambda ev, data: q.put((ev, data))
+    q: queue.Queue = queue.Queue()
+
+    def emit(ev: str, data: dict[str, object]) -> None:
+        q.put((ev, data))
 
     def work():
         events = []
@@ -760,7 +703,7 @@ def chat(slug: str, r: ChatReq, u=Depends(current_user)):
                     tt.updated_at = time.time()
                     s2.commit()
                 emit("message", {"content": ans, "hint_level": final_level})
-        except Exception as e:
+        except (SQLAlchemyError, OSError, RuntimeError, ValueError, KeyError, TypeError) as e:
             logging.exception("chat")
             emit("error", {"message": str(e)[:300]})
         finally:
@@ -858,8 +801,11 @@ def chat_send(tid: str, r: HomeMsg, u=Depends(current_user)):
             t = s.get(db.Thread, tid)
             if not t or t.user_id != u.id or t.kind != "home":
                 raise HTTPException(404, "Không có hội thoại này")
-    q: "queue.Queue" = queue.Queue()
-    emit = lambda ev, data: q.put((ev, data))
+    q: queue.Queue = queue.Queue()
+
+    def emit(ev: str, data: dict[str, object]) -> None:
+        q.put((ev, data))
+
     emit("thread", {"id": t.id, "title": t.title})
 
     def work():
@@ -886,7 +832,7 @@ def chat_send(tid: str, r: HomeMsg, u=Depends(current_user)):
                 emit("message", {"content": ans})
                 if draft:
                     emit("draft", {"draft": draft, "duplicate": find_duplicate(draft)})
-        except Exception as e:
+        except (SQLAlchemyError, OSError, RuntimeError, ValueError, KeyError, TypeError) as e:
             logging.exception("home chat")
             emit("error", {"message": str(e)[:300]})
         finally:
@@ -1066,7 +1012,7 @@ def parse_json(txt):
     """Model cloud có thể bỏ qua `format` và bọc JSON trong ```json; lấy đối tượng ngoài cùng và sửa escape LaTeX."""
     import re
 
-    m = re.search(r"\{.*\}", txt, re.S)
+    m = re.search(r"\{.*\}", txt, re.DOTALL)
     if not m:
         raise ValueError("model không trả JSON")
     raw = m.group(0)
@@ -1144,8 +1090,9 @@ def create_chat(r: CreateChat, u=Depends(current_user)):
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
             j = parse_json(json.load(resp)["message"]["content"])
-    except Exception as e:
-        raise HTTPException(503, f"Model chưa trả lời được: {e}")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logging.exception("Không đọc được phản hồi model tạo đề")
+        raise HTTPException(503, "Model chưa trả lời được") from exc
     j["duplicate"] = find_duplicate(j.get("draft") or {})
     return j
 
@@ -1196,11 +1143,18 @@ app.include_router(_profile_router)
 
 # ---------- giao diện tĩnh (SPA) ----------
 if STATIC_DIR.exists():
-    app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+    assets = resolve_inside(STATIC_DIR, "assets")
+    if assets is not None and assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
 
-    @app.get("/{path:path}")
-    def spa(path: str):
-        if path.startswith("api/"):
-            raise HTTPException(404)
-        f = STATIC_DIR / path
-        return FileResponse(f if path and f.is_file() else STATIC_DIR / "index.html")
+
+@app.get("/{path:path}")
+def spa(path: str) -> FileResponse:
+    if path.startswith("api/"):
+        raise HTTPException(404)
+    file = resolve_static(STATIC_DIR, path)
+    if file is None:
+        file = resolve_static(STATIC_DIR, "index.html")
+    if file is None:
+        raise HTTPException(404)
+    return FileResponse(file)

@@ -1,6 +1,8 @@
 """Nạp bank.jsonl vào CSDL (chạy lại được)."""
 
-import json, sys
+import json
+import sys
+
 from . import db
 
 db.init_db()

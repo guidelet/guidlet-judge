@@ -1,12 +1,11 @@
 import json
 from unittest.mock import patch
 
-from pydantic import ValidationError
-
-from test_submission_feedback import SubmissionFixture
 import test_submit_assistant as existing
-from oj import agent, approach, db, hint, hint_routing, main
+from pydantic import ValidationError
+from test_submission_feedback import SubmissionFixture
 
+from oj import agent, approach, db, hint, hint_routing, main
 
 HOWTO = {
     "Hướng dẫn mình từng bước, chưa cần code": "general",

@@ -1,6 +1,7 @@
 import io
 import json
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -210,10 +211,18 @@ def test_cloud_payload_contains_only_template(request_setup, monkeypatch):
     xai.limits.hit.assert_called_once_with("chat", USER.id)
 
 
-def test_scoring_timeout_and_busy(request_setup, monkeypatch):
+def test_scoring_timeout_and_busy(request_setup: None, monkeypatch: pytest.MonkeyPatch) -> None:
     unblock = threading.Event()
     monkeypatch.setattr(xai, "SCORE_TIMEOUT", 0.02)
-    monkeypatch.setattr(xai, "score", lambda *_: (unblock.wait(2), SCORES)[1])
+
+    def blocked_score(_snapshot: object, deadline: float, _epoch: int) -> object:
+        unblock.wait()
+        # The caller's timed wait can expire before a coarse platform clock advances.
+        while time.monotonic() < deadline:
+            time.sleep(0.001)
+        return SCORES
+
+    monkeypatch.setattr(xai, "score", blocked_score)
     cloud = Mock()
     monkeypatch.setattr(xai, "rewrite", cloud)
     try:
